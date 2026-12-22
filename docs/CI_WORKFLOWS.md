@@ -16,7 +16,7 @@ Last audited: 2026-11-26.
 | `.github/workflows/docs.yml` | `push` to `main`, `pull_request`, `workflow_dispatch` | No (runs on every PR) | Builds the bilingual product landing page (`site/landing/`) + mdBook manual (`docs/`) via `python3 site/build.py` (failing on broken repo links via `site/repo_links.py`) and deploys `site/book` to GitHub Pages on `main`. |
 | `.github/workflows/ui-e2e.yml` | Daily cron (10:30 UTC) + `workflow_dispatch` | No (nightly + manual) | Builds fresh Dioxus 0.7 WASM bundle (`yanshi-ui-dx/dist/public`), boots `yanshi-server` against PostgreSQL 18 + mock LLM, and runs all 4 Chromium Playwright specs (`studio`, `notebooks`, `runs-new`, `harness-sessions`). |
 | `.github/workflows/bench.yml` | Weekly cron + `workflow_dispatch` | No | Runs Criterion benchmarks and checks against checked-in baselines via `cargo xtask bench-gate`. |
-| `.github/workflows/llm-live.yml` | Daily cron (09:30 UTC) + `workflow_dispatch` | No — non-deterministic, costs money | Cross-provider live LLM & multimodal smoke against real vendor endpoints. |
+| `.github/workflows/llm-live.yml` | `workflow_run` on `Quality` completion (`push` to `main`/`master` succeeding) + `workflow_dispatch` | No — non-deterministic, costs money | Cross-provider live LLM & multimodal smoke against real vendor endpoints. |
 
 ### `quality.yml` jobs
 

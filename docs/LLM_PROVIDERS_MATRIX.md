@@ -345,7 +345,7 @@ and a Gemini chat reply that carries an image. The `llm-live.yml`
 manual run has an `image` checkbox for them.
 `YANSHI_LIVE_AUDIO_TESTS` (TTS / ASR) and `YANSHI_LIVE_MULTIMODAL_TESTS`
 (image-understanding chat) have the `audio` and `multimodal` checkboxes;
-like `image` and `video`, they never run nightly.
+like `image` and `video`, they never run on automatic push runs.
 
 Text-to-video (Y6.6) has one billed job per vendor under
 `YANSHI_LIVE_VIDEO_TESTS`: `dashscope_wan_text_to_video_live` (`wan2.7-t2v`,
@@ -355,7 +355,7 @@ international account) and `kling_text_to_video_live` (`kling-4.0-flash`,
 3 s at 720p; `KLING_API_KEY` is an API key or `ACCESS_KEY:SECRET_KEY`; the
 default host is `api-beijing.klingai.com`, set
 `KLING_VIDEO_BASE_URL=https://api-singapore.klingai.com` for an
-international account). Nightly CI
+international account). Automatic post-push CI
 never sets the gate; the `llm-live.yml` manual run has a `video` checkbox.
 Offline, `tests/video_providers.rs` drives each vendor's submit → poll
 (→ MiniMax file retrieve) flow against a local server speaking its
@@ -430,15 +430,16 @@ Behavior of the harness:
    `YANSHI_LIVE_GLM_TEXT_MODEL`.
 4. One single-turn text request per provider with `max_tokens = 16` and
    `temperature = 0.0` for deterministic-as-possible cost.
-5. Runs nightly via `.github/workflows/llm-live.yml` (cron `30 9 * * *` UTC,
-   plus `workflow_dispatch` with an optional `providers` filter); not part
-   of the PR-blocking `release-gate` aggregate in `quality.yml`.
+5. Runs automatically after `Quality` passes on `push` to `main`/`master`
+   via `.github/workflows/llm-live.yml` (`workflow_run`, plus
+   `workflow_dispatch` with an optional `providers` filter); not part of
+   the PR-blocking `release-gate` aggregate in `quality.yml`.
 
 The harness logs provider names, selected env-var names, selected model names,
 and skip reasons, but never prints API key values. Keep live runs small:
 prefer one short prompt, low `max_tokens`, and explicit provider model
 overrides. Do not put live tests in ordinary PR CI; use local manual runs or
-nightly CI with budget/rate-limit controls.
+post-push / manual live CI with budget/rate-limit controls.
 
 ## Adding a new provider
 
