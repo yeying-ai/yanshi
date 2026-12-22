@@ -1,11 +1,16 @@
 name: LLM Live Smoke
 
-# Nightly cross-provider smoke test against real LLM endpoints.
+# Post-push cross-provider smoke test against real LLM endpoints.
 #
 # Runs `cargo test -p yanshi-llm --test provider_consistency_live` with
 # `YANSHI_LIVE_LLM_TESTS=1` and per-provider API keys from repository
 # secrets. Each provider test self-skips with a log line when its API key
 # secret is empty, so it's safe to flip on a single provider at a time.
+#
+# Triggers via `workflow_run` after `quality.yml` ("Quality") completes
+# with `conclusion == 'success'` on a `push` to `main`/`master` (mirroring
+# `release.yml`), plus manual `workflow_dispatch`. No daily `schedule`
+# cron is configured so idle days do not spend API credits.
 #
 # This workflow is **not** wired into the `release-gate` aggregate in
 # `quality.yml` — it issues real API calls, costs money, and is non-
@@ -13,9 +18,12 @@ name: LLM Live Smoke
 # never gated on it.
 
 on:
-  schedule:
-    # 09:30 UTC daily ≈ 02:30 PT / 17:30 CST. Pick an off-peak window.
-    - cron: "30 9 * * *"
+  workflow_run:
+    workflows: ["Quality"]
+    types: [completed]
+    branches:
+      - main
+      - master
   workflow_dispatch:
     inputs:
       providers:
@@ -43,9 +51,25 @@ on:
         required: false
         default: false
 
+permissions:
+  contents: read
+
 jobs:
   live-smoke:
     name: provider_consistency_live
+    # Run on manual dispatch, or automatically only when `Quality`
+    # succeeded on a same-repo `push` to `main`/`master` (excluding PRs,
+    # forks, tags, and failed/cancelled Quality runs).
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository
+      )
+    concurrency:
+      group: llm-live
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     # Avoid stalling the runner if a provider hangs — each test also has its
     # own 30s timeout in code.
@@ -79,10 +103,10 @@ jobs:
       # Default cheap model: `MiniMax-M2`.
       MINIMAX_API_KEY: ${{ secrets.MINIMAX_API_KEY }}
       # Image generation: only on a manual run with `image` ticked —
-      # billed per image, so never nightly.
+      # billed per image, so never on automatic push runs.
       YANSHI_LIVE_IMAGE_TESTS: ${{ inputs.image && '1' || '' }}
       # Y6.6 text-to-video: only on a manual run with `video` ticked —
-      # each job is billed and takes minutes, so never nightly.
+      # each job is billed and takes minutes, so never on automatic push runs.
       YANSHI_LIVE_VIDEO_TESTS: ${{ inputs.video && '1' || '' }}
       # Speech and vision: manual runs only, like image and video.
       YANSHI_LIVE_AUDIO_TESTS: ${{ inputs.audio && '1' || '' }}
@@ -92,6 +116,8 @@ jobs:
       MINIMAX_VIDEO_BASE_URL: ${{ secrets.MINIMAX_VIDEO_BASE_URL }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
       - uses: dtolnay/rust-toolchain@stable
       - name: Run live LLM consistency suite
         env:
