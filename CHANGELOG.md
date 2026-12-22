@@ -81,6 +81,13 @@ _New entries go here. Will roll into the next tag (likely
 
 ### Security
 
+- **Resolve `cargo audit` advisories across `serde_json` and `curve25519-dalek` (`RUSTSEC-2026-0620`, `RUSTSEC-2026-0649`, `RUSTSEC-2026-0650`, `RUSTSEC-2026-0659`).**
+  Bumped `serde_json` to `1.0.157` across the workspace and `yanshi-desktop`
+  lockfiles, and upgraded `ed25519-dalek` (`2` → `3`) in
+  `yanshi-skills`/`yanshi-cli` plus `age` (`0.11` → `0.13`) in `yanshi-memory`
+  so `curve25519-dalek` resolves to `5.1.0` (while preserving classic
+  `age::x25519::Identity` API and `AGE-SECRET-KEY-1...` on-disk compatibility
+  in `AgeEncryptedPreferenceStore`).
 - **HTTP SSRF/redirect/response-cap hardening, SDK media URL defense, subprocess `kill_on_drop`, macOS inline `-p` sandbox profile, `PluginHost` isolation, and Tauri loopback bearer auth (`06b4017`, `e06b034`).**
   `HttpTool` now blocks `0.0.0.0/8`, `[::]`, bracketed IPv6 (`[::1]`), `100.64.0.0/10`
   (CGNAT), and `fd00:ec2::254` (`CloudMetadata`), caps `HttpTool::send` responses

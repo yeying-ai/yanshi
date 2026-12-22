@@ -128,7 +128,7 @@ predicates = "3.0"
 # T0.1 marketplace signature verification tests sign fixture artifacts
 # with a real Ed25519 keypair to exercise the CLI's default-verification
 # happy path end-to-end (not just the rejection paths).
-ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
+ed25519-dalek = { version = "3", default-features = false }
 # `workflow_tests` builds Flows directly with tool + capability nodes.
 yanshi-nodes = { path = "../yanshi-nodes" }
 yanshi-nodes-ai = { path = "../yanshi-nodes-ai" }
