@@ -73,6 +73,10 @@ const VALUE_MARKER: &str = "age:v1:";
 pub struct AgeEncryptedPreferenceStore<S: PreferenceStore = SqlitePreferenceStore> {
   inner: S,
   identity: age::x25519::Identity,
+  // `age 0.13` deprecates `x25519::Recipient` in favor of `age::pq::Recipient`,
+  // but Yanshi keeps classic X25519 here to preserve `age::x25519::Identity` API
+  // and existing on-disk `AGE-SECRET-KEY-1...` identity file compatibility.
+  #[allow(deprecated)]
   recipient: age::x25519::Recipient,
 }
 
@@ -141,6 +145,9 @@ pub fn generate_identity_file<P: AsRef<Path>>(
       ))
     })?;
   }
+  // Retain classic X25519 identity format (`AGE-SECRET-KEY-1...`) for
+  // backward compatibility with `load_identity_file` and existing key files.
+  #[allow(deprecated)]
   let identity = age::x25519::Identity::generate();
   let secret = identity.to_string();
   std::fs::write(path, secret.expose_secret().as_bytes()).map_err(|e| {
@@ -172,6 +179,7 @@ pub fn load_identity_file<P: AsRef<Path>>(path: P) -> Result<age::x25519::Identi
 
 /// Encrypt one JSON value to the marker-prefixed string the inner
 /// store persists.
+#[allow(deprecated)]
 fn encrypt_value(value: &Value, recipient: &age::x25519::Recipient) -> Result<String, MemoryError> {
   let plaintext = serde_json::to_vec(value)
     .map_err(|e| MemoryError::StorageError(format!("serialise plaintext: {e}")))?;
@@ -288,6 +296,7 @@ impl<S: PreferenceStore> PreferenceStore for AgeEncryptedPreferenceStore<S> {
 }
 
 #[cfg(test)]
+#[allow(deprecated)]
 mod tests {
   use super::*;
   use crate::layer::PreferenceScope;
