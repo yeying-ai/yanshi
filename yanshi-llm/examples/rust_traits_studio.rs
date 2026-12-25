@@ -270,6 +270,7 @@ async fn main() -> anyhow::Result<()> {
           volume: None,
           sample_rate: None,
           instructions: None,
+          speakers: Vec::new(),
         })
         .await?;
       tokio::fs::write(&audio_path, &tts_resp.audio).await?;

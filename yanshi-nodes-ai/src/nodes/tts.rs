@@ -14,7 +14,7 @@ use yanshi_core::{
   error::YanshiError,
   value::FlowValue,
 };
-use yanshi_llm::{TtsRequest, Yanshi};
+use yanshi_llm::{SpeakerVoice, TtsRequest, Yanshi};
 
 use crate::artifacts::{self, ArtifactOutputFormat};
 
@@ -48,6 +48,10 @@ pub struct TTSNode {
   pub speed: Option<f32>,
   #[serde(default)]
   pub instructions: Option<String>,
+  /// Optional native multi-speaker voice bindings (e.g. Host / Guest for
+  /// Gemini TTS `multiSpeakerVoiceConfig`).
+  #[serde(default)]
+  pub speakers: Vec<SpeakerVoice>,
   pub output_key: String,
   pub input_keys: Vec<String>,
   /// Y1.1: `file` (default) writes the audio under the run's artifact
@@ -67,6 +71,7 @@ impl TTSNode {
       response_format: Default::default(),
       speed: None,
       instructions: None,
+      speakers: Vec::new(),
       output_key: format!("{}_output", name),
       input_keys: vec![],
       output_format: ArtifactOutputFormat::default(),
@@ -94,6 +99,57 @@ impl TTSNode {
   pub fn with_response_format(mut self, format: AudioResponseFormat) -> Self {
     self.response_format = format;
     self
+  }
+
+  pub fn with_speakers(mut self, speakers: Vec<SpeakerVoice>) -> Self {
+    self.speakers = speakers;
+    self
+  }
+
+  fn parse_speakers_input(
+    node_name: &str,
+    value: Option<&FlowValue>,
+  ) -> Result<Option<Vec<SpeakerVoice>>, YanshiError> {
+    let Some(val) = value else {
+      return Ok(None);
+    };
+    let parsed: Vec<SpeakerVoice> = match val {
+      FlowValue::Json(Value::Null) => return Ok(None),
+      FlowValue::Json(Value::String(s)) if s.trim().is_empty() => return Ok(None),
+      FlowValue::Json(Value::String(s)) => {
+        serde_json::from_str(s).map_err(|e| YanshiError::NodeInputError {
+          message: format!("{node_name}: invalid JSON for 'speakers': {e}"),
+        })?
+      }
+      FlowValue::Json(Value::Array(items)) if items.is_empty() => return Ok(None),
+      FlowValue::Json(Value::Array(_)) => serde_json::from_value(match val {
+        FlowValue::Json(v) => v.clone(),
+        _ => unreachable!("matched FlowValue::Json(Value::Array(_)) above"),
+      })
+      .map_err(|e| YanshiError::NodeInputError {
+        message: format!("{node_name}: invalid 'speakers' array: {e}"),
+      })?,
+      _ => {
+        return Err(YanshiError::NodeInputError {
+          message: format!(
+            "{node_name}: 'speakers' must be an array (or JSON string array) of {{speaker, voice}}"
+          ),
+        });
+      }
+    };
+    if parsed.is_empty() {
+      return Ok(None);
+    }
+    for (idx, entry) in parsed.iter().enumerate() {
+      if entry.speaker.trim().is_empty() || entry.voice.trim().is_empty() {
+        return Err(YanshiError::NodeInputError {
+          message: format!(
+            "{node_name}: speakers[{idx}] must have non-empty 'speaker' and 'voice'"
+          ),
+        });
+      }
+    }
+    Ok(Some(parsed))
   }
 
   fn flow_value_to_string(value: &FlowValue) -> String {
@@ -126,6 +182,8 @@ impl AsyncNode for TTSNode {
     };
     let model = string_input("model").unwrap_or_else(|| self.model.clone());
     let voice = string_input("voice").unwrap_or_else(|| self.voice.clone());
+    let speakers = Self::parse_speakers_input(&self.name, inputs.get("speakers"))?
+      .unwrap_or_else(|| self.speakers.clone());
     let instructions = string_input("instructions").or_else(|| self.instructions.clone());
     let speed = match inputs.get("speed") {
       Some(FlowValue::Json(Value::Number(n))) => n.as_f64().map(|v| v as f32),
@@ -166,6 +224,7 @@ impl AsyncNode for TTSNode {
       volume: None,
       sample_rate: None,
       instructions,
+      speakers,
     };
 
     tracing::debug!(provider = %provider.name(), "synthesizing speech via provider");
@@ -217,6 +276,7 @@ mod tests {
       response_format: AudioResponseFormat::Mp3,
       speed: Some(1.0),
       instructions: None,
+      speakers: vec![],
       output_key: "audio_output".to_string(),
       input_keys: vec![],
       output_format: ArtifactOutputFormat::DataUri,
@@ -236,5 +296,37 @@ mod tests {
     } else {
       panic!("Output was not a FlowValue::Json(Value::String(...))");
     }
+  }
+
+  #[test]
+  fn parse_speakers_input_accepts_json_array_and_json_string() {
+    let from_array = FlowValue::Json(serde_json::json!([
+      { "speaker": "Host", "voice": "Charon" },
+      { "speaker": "Guest", "voice": "Kore" }
+    ]));
+    let parsed = TTSNode::parse_speakers_input("speak", Some(&from_array))
+      .expect("array ok")
+      .expect("some speakers");
+    assert_eq!(parsed.len(), 2);
+    assert_eq!(parsed[0].speaker, "Host");
+    assert_eq!(parsed[0].voice, "Charon");
+
+    let from_str = FlowValue::Json(Value::String(
+      r#"[{"speaker":"Host","voice":"Charon"},{"speaker":"Guest","voice":"Kore"}]"#.to_string(),
+    ));
+    let parsed_str = TTSNode::parse_speakers_input("speak", Some(&from_str))
+      .expect("string ok")
+      .expect("some speakers");
+    assert_eq!(parsed_str, parsed);
+
+    let empty = FlowValue::Json(Value::Array(vec![]));
+    assert!(
+      TTSNode::parse_speakers_input("speak", Some(&empty))
+        .expect("empty ok")
+        .is_none()
+    );
+
+    let bad = FlowValue::Json(serde_json::json!([{ "speaker": "Host", "voice": "  " }]));
+    assert!(TTSNode::parse_speakers_input("speak", Some(&bad)).is_err());
   }
 }

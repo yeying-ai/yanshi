@@ -109,6 +109,7 @@ impl Tool for TtsTool {
       volume: optional_f32(&params, "volume"),
       sample_rate: optional_u32(&params, "sample_rate"),
       instructions: optional_str(&params, "instructions"),
+      speakers: Vec::new(),
     };
 
     match provider.synthesize(request).await {

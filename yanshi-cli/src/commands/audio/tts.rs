@@ -50,6 +50,7 @@ pub async fn execute(
     volume: None,
     sample_rate: None,
     instructions: None,
+    speakers: Vec::new(),
   };
 
   let start_time = std::time::Instant::now();

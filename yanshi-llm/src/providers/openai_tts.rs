@@ -167,6 +167,7 @@ mod tests {
       volume: None,
       sample_rate: None,
       instructions: Some("Speak like a seasoned technical keynote presenter.".into()),
+      speakers: Vec::new(),
     };
     let body = OpenAITtsProvider::build_request_body(&request);
     assert_eq!(body["model"], "gpt-4o-mini-tts");
@@ -191,6 +192,7 @@ mod tests {
       volume: None,
       sample_rate: None,
       instructions: Some("   ".into()),
+      speakers: Vec::new(),
     };
     let body = OpenAITtsProvider::build_request_body(&request);
     assert!(body.get("response_format").is_none());

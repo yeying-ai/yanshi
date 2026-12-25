@@ -435,6 +435,18 @@ pub fn create_graph_node(node_def: &NodeDefinitionV2) -> Result<GraphNode> {
       if let Some(speed) = params.get("speed").and_then(|v| v.as_f64()) {
         node = node.with_speed(speed as f32);
       }
+      if let Some(raw_speakers) = params.get("speakers") {
+        let speakers: Vec<yanshi_llm::SpeakerVoice> = serde_yaml::from_value(raw_speakers.clone())
+          .with_context(|| {
+            format!(
+              "tts node '{}': 'speakers' must be a sequence of {{speaker, voice}} objects",
+              node_def.id
+            )
+          })?;
+        if !speakers.is_empty() {
+          node = node.with_speakers(speakers);
+        }
+      }
       let fmt = get_string_param_optional(params, "response_format");
       if !fmt.is_empty() {
         let parsed = match fmt.to_ascii_lowercase().as_str() {

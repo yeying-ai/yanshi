@@ -999,6 +999,69 @@ fn ffmpeg_args(args: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
   full
 }
 
+fn optional_clamped_ms(inputs: &AsyncNodeInputs, key: &str, default_ms: u64, max_ms: u64) -> u64 {
+  match inputs.get(key) {
+    Some(FlowValue::Json(Value::Number(n))) => n.as_u64().unwrap_or(default_ms).min(max_ms),
+    Some(FlowValue::Json(Value::String(s))) => {
+      s.trim().parse::<u64>().unwrap_or(default_ms).min(max_ms)
+    }
+    _ => default_ms,
+  }
+}
+
+/// Build the ffmpeg `-filter_complex` graph that joins `clip_durations.len()`
+/// audio inputs with optional per-clip boundary fades (`fade_ms`) and
+/// inter-clip silent breathing pauses (`pause_ms`, omitted after the last
+/// clip).
+fn build_audio_concat_filter(
+  clip_durations: &[Option<f64>],
+  pause_ms: u64,
+  fade_ms: u64,
+) -> String {
+  let n = clip_durations.len();
+  if pause_ms == 0 && fade_ms == 0 {
+    let streams: String = (0..n).map(|i| format!("[{i}:a]")).collect();
+    return format!("{streams}concat=n={n}:v=0:a=1[a]");
+  }
+
+  let pause_secs = pause_ms as f64 / 1000.0;
+  let fade_secs = fade_ms as f64 / 1000.0;
+  let mut chains: Vec<String> = Vec::new();
+  let mut concat_inputs = String::new();
+
+  for (i, duration) in clip_durations.iter().enumerate() {
+    let mut filters: Vec<String> = Vec::new();
+    if fade_ms > 0 {
+      match duration.filter(|d| d.is_finite() && *d > 0.0) {
+        Some(dur) => {
+          let eff_fade = fade_secs.min(dur * 0.4);
+          if eff_fade >= 0.001 {
+            let out_start = (dur - eff_fade).max(0.0);
+            filters.push(format!("afade=t=in:st=0:d={eff_fade:.3}"));
+            filters.push(format!("afade=t=out:st={out_start:.3}:d={eff_fade:.3}"));
+          }
+        }
+        None => {
+          filters.push(format!("afade=t=in:st=0:d={fade_secs:.3}"));
+        }
+      }
+    }
+    if pause_ms > 0 && i + 1 < n {
+      filters.push(format!("apad=pad_dur={pause_secs:.3}"));
+    }
+
+    if filters.is_empty() {
+      concat_inputs.push_str(&format!("[{i}:a]"));
+    } else {
+      chains.push(format!("[{i}:a]{}[a{i}]", filters.join(",")));
+      concat_inputs.push_str(&format!("[a{i}]"));
+    }
+  }
+
+  chains.push(format!("{concat_inputs}concat=n={n}:v=0:a=1[a]"));
+  chains.join(";")
+}
+
 impl RenderAudioNode {
   fn clip_paths(&self, inputs: &AsyncNodeInputs) -> Result<Vec<std::path::PathBuf>, YanshiError> {
     let raw: Vec<std::path::PathBuf> = match inputs.get("clips") {
@@ -1032,6 +1095,37 @@ impl RenderAudioNode {
   ) -> Result<std::process::Output, YanshiError> {
     run_media_tool(&self.id, ffmpeg, workdir, root, ffmpeg_args(args)).await
   }
+
+  async fn probe_duration(
+    &self,
+    ffprobe: &std::path::Path,
+    workdir: &std::path::Path,
+    root: &std::path::Path,
+    clip: &std::path::Path,
+  ) -> Result<Option<f64>, YanshiError> {
+    let probe = run_media_tool(
+      &self.id,
+      ffprobe,
+      workdir,
+      root,
+      vec![
+        "-v".into(),
+        "error".into(),
+        "-show_entries".into(),
+        "format=duration".into(),
+        "-of".into(),
+        "csv=p=0".into(),
+        clip.to_path_buf().into(),
+      ],
+    )
+    .await?;
+    let duration = String::from_utf8_lossy(&probe.stdout)
+      .trim()
+      .parse::<f64>()
+      .ok()
+      .filter(|s| s.is_finite() && *s > 0.0);
+    Ok(duration)
+  }
 }
 
 #[async_trait]
@@ -1049,22 +1143,38 @@ impl AsyncNode for RenderAudioNode {
       Some(FlowValue::Json(Value::Number(n))) => n.as_f64().unwrap_or(-16.0),
       _ => -16.0,
     };
+    let pause_ms = optional_clamped_ms(inputs, "pause_ms", 0, 10_000);
+    let fade_ms = optional_clamped_ms(inputs, "fade_ms", 0, 2_000);
     let ffmpeg = media_tool(&self.id, "ffmpeg")?;
+    let ffprobe = if fade_ms > 0 {
+      Some(media_tool(&self.id, "ffprobe")?)
+    } else {
+      None
+    };
     let (root, workdir) = media_workdirs(&self.id, "audio").await?;
 
     let produced = async {
-      // 1. Join, re-encoding to one PCM stream.
+      let mut clip_durations: Vec<Option<f64>> = Vec::with_capacity(clips.len());
+      if let Some(ffprobe) = &ffprobe {
+        for clip in &clips {
+          clip_durations.push(self.probe_duration(ffprobe, &workdir, &root, clip).await?);
+        }
+      } else {
+        clip_durations.resize(clips.len(), None);
+      }
+
+      // 1. Join, applying optional boundary fades and inter-clip pauses, to one PCM stream.
       let joined = workdir.join("joined.wav");
       let mut args: Vec<std::ffi::OsString> = Vec::new();
       for clip in &clips {
         args.push("-i".into());
         args.push(clip.clone().into());
       }
-      let streams: String = (0..clips.len()).map(|i| format!("[{i}:a]")).collect();
+      let filter_graph = build_audio_concat_filter(&clip_durations, pause_ms, fade_ms);
       args.extend(
         [
           "-filter_complex".to_string(),
-          format!("{streams}concat=n={}:v=0:a=1[a]", clips.len()),
+          filter_graph,
           "-map".to_string(),
           "[a]".to_string(),
         ]
@@ -2794,6 +2904,99 @@ mod tests {
     assert!(
       err.to_string().contains("outside this run's artifacts"),
       "{err}"
+    );
+  }
+
+  #[test]
+  fn build_audio_concat_filter_adds_pauses_between_clips_and_fades_within_bounds() {
+    assert_eq!(
+      build_audio_concat_filter(&[None, None], 0, 0),
+      "[0:a][1:a]concat=n=2:v=0:a=1[a]"
+    );
+    assert_eq!(
+      build_audio_concat_filter(&[None, None], 450, 0),
+      "[0:a]apad=pad_dur=0.450[a0];[a0][1:a]concat=n=2:v=0:a=1[a]"
+    );
+    assert_eq!(
+      build_audio_concat_filter(&[Some(1.0), Some(1.0)], 450, 20),
+      "[0:a]afade=t=in:st=0:d=0.020,afade=t=out:st=0.980:d=0.020,apad=pad_dur=0.450[a0];\
+       [1:a]afade=t=in:st=0:d=0.020,afade=t=out:st=0.980:d=0.020[a1];\
+       [a0][a1]concat=n=2:v=0:a=1[a]"
+    );
+    // Short clip clamps fade duration to 40% of duration so fade-in and fade-out never collide.
+    assert_eq!(
+      build_audio_concat_filter(&[Some(0.05)], 450, 100),
+      "[0:a]afade=t=in:st=0:d=0.020,afade=t=out:st=0.030:d=0.020[a0];[a0]concat=n=1:v=0:a=1[a]"
+    );
+  }
+
+  /// Needs ffmpeg & ffprobe: `cargo test -p yanshi-nodes --lib render_audio_applies_pause_ms_and_fade_ms -- --ignored`.
+  #[tokio::test]
+  #[ignore = "needs ffmpeg"]
+  async fn render_audio_applies_pause_ms_and_fade_ms() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let root = tmp.path().to_path_buf();
+    let clips_dir = root.join("artifacts").join("speak");
+    std::fs::create_dir_all(&clips_dir).expect("dir");
+    for (name, freq) in [("1.wav", 440), ("2.wav", 660)] {
+      let status = std::process::Command::new("ffmpeg")
+        .args([
+          "-hide_banner",
+          "-loglevel",
+          "error",
+          "-y",
+          "-f",
+          "lavfi",
+          "-i",
+        ])
+        .arg(format!("sine=frequency={freq}:duration=1"))
+        .arg(clips_dir.join(name))
+        .status()
+        .expect("ffmpeg");
+      assert!(status.success());
+    }
+    let clips = json!([clips_dir.join("1.wav"), clips_dir.join("2.wav")]);
+    let outputs = run_context::with_artifact_root(
+      root,
+      RenderAudioNode::new("mix").execute(&inputs(&[
+        ("clips", clips),
+        ("pause_ms", json!(450)),
+        ("fade_ms", json!(20)),
+      ])),
+    )
+    .await
+    .expect("mixes with pause and fade");
+    let FlowValue::File { path, mime_type } = &outputs["mix_output"] else {
+      panic!("expected File");
+    };
+    assert_eq!(mime_type.as_deref(), Some("audio/mpeg"));
+    let probe = std::process::Command::new("ffprobe")
+      .args([
+        "-v",
+        "error",
+        "-show_entries",
+        "format=duration",
+        "-of",
+        "csv=p=0",
+      ])
+      .arg(path)
+      .output()
+      .expect("ffprobe");
+    let secs: f64 = String::from_utf8_lossy(&probe.stdout)
+      .trim()
+      .parse()
+      .expect("duration f64");
+    // 1.0s + 0.45s pause + 1.0s = 2.45s (allow MP3 framing tolerance)
+    assert!(
+      (secs - 2.45).abs() < 0.12,
+      "expected ~2.45s with 450ms inter-clip pause, got {secs:.3}s"
+    );
+    let FlowValue::Json(lufs) = &outputs["mix_lufs"] else {
+      panic!("lufs");
+    };
+    assert!(
+      (lufs.as_f64().expect("measured") + 16.0).abs() < 1.5,
+      "{lufs}"
     );
   }
 

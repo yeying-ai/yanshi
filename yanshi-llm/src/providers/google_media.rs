@@ -20,7 +20,7 @@
 use super::google_endpoint::GoogleEndpoint;
 use super::modality::{
   AsrProvider, AsrRequest, AsrResponse, GeneratedImage, Image2ImageProvider, Image2ImageRequest,
-  ImageEditProvider, ImageEditRequest, ImageGenerationResponse, Text2ImageProvider,
+  ImageEditProvider, ImageEditRequest, ImageGenerationResponse, SpeakerVoice, Text2ImageProvider,
   Text2ImageRequest, TtsProvider, TtsRequest, TtsResponse,
 };
 use crate::{LLMError, Result};
@@ -585,6 +585,40 @@ pub(crate) fn build_google_tts_prompt(input: &str, instructions: Option<&str>) -
   }
 }
 
+pub(crate) fn build_google_tts_speech_config(voice: &str, speakers: &[SpeakerVoice]) -> Value {
+  let speaker_configs: Vec<Value> = speakers
+    .iter()
+    .filter_map(|entry| {
+      let speaker = entry.speaker.trim();
+      if speaker.is_empty() {
+        return None;
+      }
+      let voice_name = normalize_google_tts_voice(&entry.voice);
+      Some(json!({
+        "speaker": speaker,
+        "voiceConfig": {
+          "prebuiltVoiceConfig": { "voiceName": voice_name }
+        }
+      }))
+    })
+    .collect();
+
+  if !speaker_configs.is_empty() {
+    return json!({
+      "multiSpeakerVoiceConfig": {
+        "speakerVoiceConfigs": speaker_configs
+      }
+    });
+  }
+
+  let voice_name = normalize_google_tts_voice(voice);
+  json!({
+    "voiceConfig": {
+      "prebuiltVoiceConfig": { "voiceName": voice_name }
+    }
+  })
+}
+
 #[async_trait]
 impl TtsProvider for GoogleMediaProvider {
   fn name(&self) -> &str {
@@ -592,7 +626,7 @@ impl TtsProvider for GoogleMediaProvider {
   }
 
   async fn synthesize(&self, request: TtsRequest) -> Result<TtsResponse> {
-    let voice_name = normalize_google_tts_voice(&request.voice);
+    let speech_config = build_google_tts_speech_config(&request.voice, &request.speakers);
     let has_instructions = request
       .instructions
       .as_deref()
@@ -601,11 +635,7 @@ impl TtsProvider for GoogleMediaProvider {
     let prompt = build_google_tts_prompt(&request.input, request.instructions.as_deref());
     let generation_config = json!({
       "responseModalities": ["AUDIO"],
-      "speechConfig": {
-        "voiceConfig": {
-          "prebuiltVoiceConfig": { "voiceName": voice_name }
-        }
-      }
+      "speechConfig": speech_config,
     });
     let parts = match self
       .generate_content_media(&request.model, &prompt, generation_config.clone())
@@ -830,7 +860,12 @@ fn normalize_tts_audio(raw_audio: Vec<u8>, mime_type: String) -> (Vec<u8>, Strin
     .filter_map(|seg| seg.trim().strip_prefix("rate="))
     .find_map(|r| r.parse::<u32>().ok())
     .unwrap_or(24_000);
-  let channels: u16 = 1;
+  let channels: u16 = lower
+    .split(';')
+    .filter_map(|seg| seg.trim().strip_prefix("channels="))
+    .find_map(|c| c.parse::<u16>().ok())
+    .filter(|&c| c == 1 || c == 2)
+    .unwrap_or(1);
   let bits_per_sample: u16 = 16;
   let byte_rate = sample_rate * u32::from(channels) * u32::from(bits_per_sample / 8);
   let block_align = channels * (bits_per_sample / 8);
@@ -1104,5 +1139,111 @@ mod tests {
     assert_eq!(out.images.len(), 1);
     assert_eq!(out.images[0].b64_json.as_deref(), Some("aW1n"));
     server.await.expect("server join");
+  }
+
+  #[tokio::test]
+  async fn tts_synthesize_emits_multi_speaker_voice_config_and_wraps_l16_wav() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+      .await
+      .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let server = tokio::spawn(async move {
+      let (mut stream, _) = listener.accept().await.expect("accept");
+      let mut buf = vec![0_u8; 8192];
+      let n = stream.read(&mut buf).await.expect("read");
+      let req_text = String::from_utf8_lossy(&buf[..n]).to_string();
+      let body_start = req_text.find("\r\n\r\n").expect("headers") + 4;
+      let payload: Value = serde_json::from_str(&req_text[body_start..]).expect("json");
+      let speech = &payload["generationConfig"]["speechConfig"];
+      assert!(
+        speech.get("voiceConfig").is_none(),
+        "multi-speaker request must not emit single-speaker voiceConfig: {speech}"
+      );
+      let configs = speech["multiSpeakerVoiceConfig"]["speakerVoiceConfigs"]
+        .as_array()
+        .expect("speakerVoiceConfigs array");
+      assert_eq!(configs.len(), 2);
+      assert_eq!(configs[0]["speaker"], "Host");
+      assert_eq!(
+        configs[0]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"],
+        "Charon"
+      );
+      assert_eq!(configs[1]["speaker"], "Guest");
+      assert_eq!(
+        configs[1]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"],
+        "Kore"
+      );
+      assert_eq!(
+        payload["contents"][0]["parts"][0]["text"],
+        "Host: Hello\nGuest: Hi"
+      );
+
+      let pcm_b64 = base64::engine::general_purpose::STANDARD.encode(vec![0u8; 480]);
+      let resp_body = json!({
+        "candidates": [{
+          "content": {
+            "parts": [{
+              "inlineData": {
+                "mimeType": "audio/l16; rate=24000; channels=1",
+                "data": pcm_b64
+              }
+            }]
+          }
+        }]
+      })
+      .to_string();
+      let http_resp = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        resp_body.len(),
+        resp_body
+      );
+      stream
+        .write_all(http_resp.as_bytes())
+        .await
+        .expect("write response");
+    });
+
+    let no_proxy_client = reqwest::Client::builder()
+      .no_proxy()
+      .build()
+      .expect("test client");
+    let provider =
+      GoogleMediaProvider::with_client(no_proxy_client, "test-key", Some(format!("http://{addr}")))
+        .expect("provider");
+    let out = provider
+      .synthesize(TtsRequest {
+        model: "gemini-2.5-flash-tts".to_string(),
+        input: "Host: Hello\nGuest: Hi".to_string(),
+        voice: String::new(),
+        speakers: vec![
+          SpeakerVoice {
+            speaker: "Host".to_string(),
+            voice: "Ethan".to_string(),
+          },
+          SpeakerVoice {
+            speaker: "Guest".to_string(),
+            voice: "cherry".to_string(),
+          },
+        ],
+        ..Default::default()
+      })
+      .await
+      .expect("multi-speaker synthesize");
+
+    assert_eq!(out.mime_type, "audio/wav");
+    assert_eq!(&out.audio[0..4], b"RIFF");
+    assert_eq!(out.audio.len(), 44 + 480);
+    server.await.expect("server join");
+  }
+
+  #[test]
+  fn build_google_tts_speech_config_falls_back_to_single_voice_when_speakers_empty() {
+    let single = build_google_tts_speech_config("puck", &[]);
+    assert_eq!(
+      single["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"],
+      "Puck"
+    );
+    assert!(single.get("multiSpeakerVoiceConfig").is_none());
   }
 }
