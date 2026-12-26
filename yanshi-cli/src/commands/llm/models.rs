@@ -310,88 +310,6 @@ fn truncate(s: &str, max: usize) -> String {
   }
 }
 
-#[cfg(test)]
-mod tests {
-  use super::*;
-
-  /// F-A7-6: URL constructor uses the fallback base for each known
-  /// provider when no override is configured. The path suffix
-  /// (`/models`) is invariant.
-  #[test]
-  fn refresh_url_for_known_providers_uses_default_base() {
-    assert_eq!(
-      refresh_url_for("openai", None).as_deref(),
-      Some("https://api.openai.com/v1/models")
-    );
-    assert_eq!(
-      refresh_url_for("moonshot", None).as_deref(),
-      Some("https://api.moonshot.cn/v1/models")
-    );
-    assert_eq!(
-      refresh_url_for("stepfun", None).as_deref(),
-      Some("https://api.stepfun.com/v1/models")
-    );
-    assert_eq!(
-      refresh_url_for("dashscope", None).as_deref(),
-      Some("https://dashscope.aliyuncs.com/compatible-mode/v1/models")
-    );
-  }
-
-  /// F-A7-6: a user-configured `base_url` (e.g. for proxy / on-prem)
-  /// overrides the fallback. Trailing slash on the override is
-  /// tolerated so authors don't have to know about the implementation
-  /// detail of how `/models` is appended.
-  #[test]
-  fn refresh_url_for_respects_user_base_url_override() {
-    assert_eq!(
-      refresh_url_for("moonshot", Some("https://my-proxy.example.com/v1")).as_deref(),
-      Some("https://my-proxy.example.com/v1/models")
-    );
-    // Trailing slash on override is fine.
-    assert_eq!(
-      refresh_url_for("openai", Some("https://my-proxy.example.com/v1/")).as_deref(),
-      Some("https://my-proxy.example.com/v1/models")
-    );
-  }
-
-  /// F-A7-6: unsupported providers (Google / Anthropic, or anything
-  /// yanshi-llm grows in the future before its `/models` shape
-  /// gets table-mapped here) return None so the refresh path can
-  /// skip them with a clear message instead of issuing malformed
-  /// requests.
-  #[test]
-  fn refresh_url_for_unsupported_providers_returns_none() {
-    assert!(refresh_url_for("google", None).is_none());
-    assert!(refresh_url_for("anthropic", None).is_none());
-    assert!(refresh_url_for("some-future-vendor", None).is_none());
-  }
-
-  #[test]
-  fn truncate_short_string_unchanged() {
-    assert_eq!(truncate("hello", 20), "hello");
-  }
-
-  #[test]
-  fn truncate_long_string_appends_ellipsis() {
-    let long = "x".repeat(300);
-    let t = truncate(&long, 50);
-    assert_eq!(t.len(), 50 + "…".len());
-    assert!(t.ends_with("…"));
-  }
-
-  #[test]
-  fn truncate_multibyte_does_not_panic_on_codepoint_boundary() {
-    // Each '世' is 3 bytes: a byte slice `&s[..max]` would panic when `max`
-    // splits one. Char-safe truncation keeps `max` whole codepoints.
-    let s = "世".repeat(300);
-    let t = truncate(&s, 50);
-    assert_eq!(t.chars().count(), 50 + 1); // 50 kept chars + '…'
-    assert!(t.ends_with("…"));
-    // A boundary that lands mid-codepoint in bytes must still be fine.
-    assert_eq!(truncate("a世b", 2), "a世…");
-  }
-}
-
 #[derive(Debug, Clone, Serialize)]
 struct PrintableModel {
   name: String,
@@ -529,5 +447,87 @@ fn print_detailed_models(models: &[PrintableModel]) {
 
     println!("    Supports Streaming: {}", model.supports_streaming);
     println!();
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  /// F-A7-6: URL constructor uses the fallback base for each known
+  /// provider when no override is configured. The path suffix
+  /// (`/models`) is invariant.
+  #[test]
+  fn refresh_url_for_known_providers_uses_default_base() {
+    assert_eq!(
+      refresh_url_for("openai", None).as_deref(),
+      Some("https://api.openai.com/v1/models")
+    );
+    assert_eq!(
+      refresh_url_for("moonshot", None).as_deref(),
+      Some("https://api.moonshot.cn/v1/models")
+    );
+    assert_eq!(
+      refresh_url_for("stepfun", None).as_deref(),
+      Some("https://api.stepfun.com/v1/models")
+    );
+    assert_eq!(
+      refresh_url_for("dashscope", None).as_deref(),
+      Some("https://dashscope.aliyuncs.com/compatible-mode/v1/models")
+    );
+  }
+
+  /// F-A7-6: a user-configured `base_url` (e.g. for proxy / on-prem)
+  /// overrides the fallback. Trailing slash on the override is
+  /// tolerated so authors don't have to know about the implementation
+  /// detail of how `/models` is appended.
+  #[test]
+  fn refresh_url_for_respects_user_base_url_override() {
+    assert_eq!(
+      refresh_url_for("moonshot", Some("https://my-proxy.example.com/v1")).as_deref(),
+      Some("https://my-proxy.example.com/v1/models")
+    );
+    // Trailing slash on override is fine.
+    assert_eq!(
+      refresh_url_for("openai", Some("https://my-proxy.example.com/v1/")).as_deref(),
+      Some("https://my-proxy.example.com/v1/models")
+    );
+  }
+
+  /// F-A7-6: unsupported providers (Google / Anthropic, or anything
+  /// yanshi-llm grows in the future before its `/models` shape
+  /// gets table-mapped here) return None so the refresh path can
+  /// skip them with a clear message instead of issuing malformed
+  /// requests.
+  #[test]
+  fn refresh_url_for_unsupported_providers_returns_none() {
+    assert!(refresh_url_for("google", None).is_none());
+    assert!(refresh_url_for("anthropic", None).is_none());
+    assert!(refresh_url_for("some-future-vendor", None).is_none());
+  }
+
+  #[test]
+  fn truncate_short_string_unchanged() {
+    assert_eq!(truncate("hello", 20), "hello");
+  }
+
+  #[test]
+  fn truncate_long_string_appends_ellipsis() {
+    let long = "x".repeat(300);
+    let t = truncate(&long, 50);
+    assert_eq!(t.len(), 50 + "…".len());
+    assert!(t.ends_with("…"));
+  }
+
+  #[test]
+  fn truncate_multibyte_does_not_panic_on_codepoint_boundary() {
+    // Each '世' is 3 bytes: a byte slice `&s[..max]` would panic when `max`
+    // splits one. Char-safe truncation keeps `max` whole codepoints.
+    let s = "世".repeat(300);
+    let t = truncate(&s, 50);
+    assert_eq!(t.chars().count(), 50 + 1); // 50 kept chars + '…'
+    assert!(t.ends_with("…"));
+    // A boundary that lands mid-codepoint in bytes must still be fine.
+    assert_eq!(truncate("a世b", 2), "a世…");
   }
 }

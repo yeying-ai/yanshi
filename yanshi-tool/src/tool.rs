@@ -84,46 +84,6 @@ pub struct ToolCall {
   pub params: Value,
 }
 
-#[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn string_output_constructors_have_no_parts_by_default() {
-    let output = ToolOutput::success("ok");
-
-    assert_eq!(output.content, "ok");
-    assert!(!output.is_error);
-    assert!(output.parts.is_empty());
-  }
-
-  #[test]
-  fn typed_output_preserves_parts_and_compatible_content() {
-    let output = ToolOutput::success_parts(
-      "hello",
-      vec![ToolOutputPart::Text {
-        text: "hello".to_string(),
-      }],
-    );
-
-    assert_eq!(output.content, "hello");
-    assert_eq!(
-      output.parts,
-      vec![ToolOutputPart::Text {
-        text: "hello".to_string(),
-      }]
-    );
-  }
-
-  #[test]
-  fn metadata_builder_records_idempotency() {
-    let metadata =
-      ToolMetadata::builtin_named("file").with_idempotency(ToolIdempotency::Idempotent);
-
-    assert_eq!(metadata.idempotency, ToolIdempotency::Idempotent);
-  }
-}
-
 /// OpenAI-compatible function definition for use in prompts or API calls
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolDefinition {
@@ -469,5 +429,45 @@ pub trait Tool: Send + Sync {
       self.description(),
       serde_json::to_string(&self.parameters_schema()).unwrap_or_else(|_| "{}".to_string())
     )
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn string_output_constructors_have_no_parts_by_default() {
+    let output = ToolOutput::success("ok");
+
+    assert_eq!(output.content, "ok");
+    assert!(!output.is_error);
+    assert!(output.parts.is_empty());
+  }
+
+  #[test]
+  fn typed_output_preserves_parts_and_compatible_content() {
+    let output = ToolOutput::success_parts(
+      "hello",
+      vec![ToolOutputPart::Text {
+        text: "hello".to_string(),
+      }],
+    );
+
+    assert_eq!(output.content, "hello");
+    assert_eq!(
+      output.parts,
+      vec![ToolOutputPart::Text {
+        text: "hello".to_string(),
+      }]
+    );
+  }
+
+  #[test]
+  fn metadata_builder_records_idempotency() {
+    let metadata =
+      ToolMetadata::builtin_named("file").with_idempotency(ToolIdempotency::Idempotent);
+
+    assert_eq!(metadata.idempotency, ToolIdempotency::Idempotent);
   }
 }
