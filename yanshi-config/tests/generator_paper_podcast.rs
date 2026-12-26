@@ -41,7 +41,98 @@ fn paper_podcast_template_validates_strictly_and_builds_flow() {
     "strict warnings: {:?}",
     report.warnings
   );
+  let mut defaults = HashMap::new();
+  apply_declared_inputs(&def, &mut defaults).expect("defaults");
+  assert_eq!(
+    defaults["chat_model"],
+    FlowValue::Json(json!("gemini-4-hydrogen"))
+  );
+  assert_eq!(
+    defaults["tts_model"],
+    FlowValue::Json(json!("gemini-3.8-flash-tts"))
+  );
+  assert_eq!(defaults["host_voice"], FlowValue::Json(json!("Aoede")));
+  assert_eq!(defaults["guest_voice"], FlowValue::Json(json!("Charon")));
   build_flow_from_definition(&def, Some("mock-model")).expect("flow builds");
+}
+
+#[tokio::test]
+async fn paper_podcast_act_payloads_emit_real_newlines_for_multispeaker_tts() {
+  let mut def = parse_workflow_definition(&paper_podcast_yaml()).expect("parses");
+  let mut act_payloads = def
+    .nodes
+    .into_iter()
+    .find(|n| n.id == "act_payloads")
+    .expect("act_payloads node exists");
+  act_payloads.dependencies.clear();
+  act_payloads.input_mapping.clear();
+  def.nodes = vec![act_payloads];
+
+  let final_script = json!({
+    "episode_title": "SMAT 深度对话",
+    "editor_notes": [],
+    "acts": [
+      {
+        "act_number": 1,
+        "act_title": "开场",
+        "vocal_direction": "两位资深工程师轻松自然的技术对谈",
+        "turns": [
+          {"speaker": "Host", "text": "如果你最近在写多智能体，\n第一步大概率还是画编排器。"},
+          {"speaker": "Guest", "text": "SMAT 直接把中心编排器废了。"},
+          {"speaker": "Host", "text": "连主管都没了，怎么保住 KV Cache？"},
+          {"speaker": "Guest", "text": "靠八个通用原语和只追加不改写历史的共享看板。"}
+        ]
+      }
+    ]
+  });
+
+  let mut inputs: HashMap<String, FlowValue> =
+    [("final_script".to_string(), FlowValue::Json(final_script))]
+      .into_iter()
+      .collect();
+  apply_declared_inputs(&def, &mut inputs).expect("defaults");
+
+  let runs = tempfile::TempDir::new().expect("tempdir");
+  let state = build_flow_from_definition(&def, Some("mock-model"))
+    .expect("builds")
+    .execute_from_inputs_with_config(
+      inputs,
+      FlowExecutionConfig::serial().with_run_base_dir(runs.path()),
+    )
+    .await
+    .expect("runs");
+
+  let FlowValue::Json(items) = &state["act_payloads"].as_ref().expect("act_payloads")["items"]
+  else {
+    panic!("items must be JSON");
+  };
+  let items = items.as_array().expect("items array");
+  assert_eq!(items.len(), 1);
+  let script = items[0]["script"].as_str().expect("script string");
+  assert!(
+    !script.contains(r"\n"),
+    "act script must contain real 0x0A newlines, not literal \\n: {script:?}"
+  );
+  let lines: Vec<&str> = script.lines().collect();
+  assert_eq!(
+    lines.len(),
+    4,
+    "expected 4 speaker-attributed lines: {script:?}"
+  );
+  assert_eq!(
+    lines[0],
+    "Host: 如果你最近在写多智能体， 第一步大概率还是画编排器。"
+  );
+  assert!(lines[1].starts_with("Guest: "));
+  assert!(lines[2].starts_with("Host: "));
+  assert!(lines[3].starts_with("Guest: "));
+  assert_eq!(
+    items[0]["speakers"],
+    json!([
+      {"speaker": "Host", "voice": "Aoede"},
+      {"speaker": "Guest", "voice": "Charon"}
+    ])
+  );
 }
 
 #[tokio::test]
@@ -65,6 +156,9 @@ async fn paper_podcast_runs_three_stage_script_and_whole_act_multi_speaker_tts()
     "key_mechanism_steps": [
       "四个团队结构原语让任意成员可招募、退休、等待或唤醒队友",
       "四个共享看板原语支持原地修订声明，检索结果追加到私有上下文末尾以保住 KV Cache"
+    ],
+    "engineering_tricks": [
+      "看板条目原地编辑但成员上下文严格只追加，让长程任务的 KV Cache 前缀几乎不被失效"
     ],
     "cited_benchmarks": [
       {
@@ -204,6 +298,28 @@ async fn paper_podcast_runs_three_stage_script_and_whole_act_multi_speaker_tts()
     ),
     "empty source must skip pdf_extract"
   );
+
+  // Verify `act_payloads` emitted real newlines so Gemini 3.8+ TTS splits
+  // every turn into alternating `speechMetadata` parts rather than collapsing
+  // the entire act onto one speaker.
+  let FlowValue::Json(act_items) = &state["act_payloads"].as_ref().expect("act_payloads")["items"]
+  else {
+    panic!("act_payloads.items must be JSON");
+  };
+  let act_items = act_items.as_array().expect("items array");
+  assert_eq!(act_items.len(), 2);
+  for item in act_items {
+    let script = item["script"].as_str().expect("script string");
+    assert!(
+      !script.contains(r"\n"),
+      "act script must not contain literal \\n: {script:?}"
+    );
+    assert_eq!(
+      script.lines().count(),
+      4,
+      "each mock act must split into 4 lines: {script:?}"
+    );
+  }
 
   // Two acts -> exactly 2 whole-act multi-speaker TTS calls (not 8 per-line calls).
   let voiced = match &state["voice_acts"].as_ref().expect("map")["results_summary"] {

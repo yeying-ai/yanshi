@@ -52,6 +52,15 @@ models:
   gemini-3.1-flash-tts-preview:
     per_1k_input_chars: 0.00060
     per_output_second: 0.00040
+  gemini-3.5-flash:
+    input_per_1k: 0.00030
+    output_per_1k: 0.00250
+  gemini-3.8-flash:
+    input_per_1k: 0.00075
+    output_per_1k: 0.00375
+  gemini-4-hydrogen:
+    input_per_1k: 0.00150
+    output_per_1k: 0.00750
   gemini-3.8-flash-lite-tts:
     per_1k_input_chars: 0.00050
     per_output_second: 0.00040

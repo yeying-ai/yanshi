@@ -105,7 +105,7 @@ impl GoogleProvider {
     }
 
     if let Some(thinking) = &request.thinking
-      && let Some(block) = thinking_config_to_google_value(thinking)
+      && let Some(block) = thinking_config_to_google_value_for_model(&request.model, thinking)
     {
       generation_config["thinkingConfig"] = block;
     }
@@ -133,18 +133,20 @@ impl GoogleProvider {
         ResponseFormat::Text => {}
       }
 
-      // Gemini 2.5 / 3.x thinking models count dynamic `thoughtsTokenCount`
+      // Gemini 2.5 / 3.x / 4 thinking models count dynamic `thoughtsTokenCount`
       // against `maxOutputTokens`. When structured JSON output is requested
-      // without an explicit caller `ThinkingConfig`, cap the thinking budget
-      // to 1024 tokens and ensure `maxOutputTokens` has headroom (>= 16384)
-      // so unbounded reasoning never truncates the JSON payload mid-object.
+      // without an explicit caller `ThinkingConfig`, cap reasoning (using
+      // `thinkingBudget: 1024` on 2.5/3.x or `thinkingLevel: "LOW"` on
+      // Gemini 4, which rejects `thinkingBudget` with HTTP 400) and ensure
+      // `maxOutputTokens` has headroom (>= 16384) so unbounded reasoning
+      // never truncates the JSON payload mid-object.
       if matches!(
         format,
         ResponseFormat::JsonObject | ResponseFormat::JsonSchema { .. }
       ) && request.thinking.is_none()
-        && supports_thinking_budget_json_guard(&request.model)
+        && let Some(guard_cfg) = google_json_thinking_guard(&request.model)
       {
-        generation_config["thinkingConfig"] = json!({ "thinkingBudget": 1024 });
+        generation_config["thinkingConfig"] = guard_cfg;
         let cur_max = generation_config
           .get("maxOutputTokens")
           .and_then(Value::as_u64)
@@ -194,12 +196,27 @@ impl GoogleProvider {
   }
 }
 
-fn supports_thinking_budget_json_guard(model: &str) -> bool {
+fn uses_google_thinking_level(model: &str) -> bool {
   let clean = super::google_endpoint::strip_model_prefix(model).to_ascii_lowercase();
-  clean.starts_with("gemini-2.5-")
+  clean.starts_with("gemini-4-") && !clean.starts_with("gemini-4-argon") && !clean.contains("-tts")
+}
+
+fn google_json_thinking_guard(model: &str) -> Option<Value> {
+  let clean = super::google_endpoint::strip_model_prefix(model).to_ascii_lowercase();
+  if uses_google_thinking_level(&clean) {
+    return Some(json!({ "thinkingLevel": "LOW" }));
+  }
+  if clean.starts_with("gemini-2.5-")
     || clean.starts_with("gemini-3.1-pro")
     || (clean.starts_with("gemini-3.5-flash") && !clean.contains("-lite"))
     || clean.starts_with("gemini-3.6-flash")
+    || (clean.starts_with("gemini-3.8-flash")
+      && !clean.contains("-lite")
+      && !clean.contains("-tts"))
+  {
+    return Some(json!({ "thinkingBudget": 1024 }));
+  }
+  None
 }
 
 /// Convert an OpenAI-shaped `content` field (string, or an array of typed
@@ -443,6 +460,41 @@ pub(crate) fn thinking_config_to_google_value(config: &ThinkingConfig) -> Option
   }
   let budget = config.to_token_budget().map_or(-1, i64::from);
   Some(json!({ "thinkingBudget": budget, "includeThoughts": true }))
+}
+
+/// Model-aware encoder for Gemini `generationConfig.thinkingConfig`.
+///
+/// Gemini 4 thinking models (e.g. `gemini-4-hydrogen`) reject `thinkingBudget`
+/// with HTTP 400 and accept `thinkingLevel` (`LOW` / `MEDIUM` / `HIGH`) instead.
+pub(crate) fn thinking_config_to_google_value_for_model(
+  model: &str,
+  config: &ThinkingConfig,
+) -> Option<Value> {
+  if !uses_google_thinking_level(model) {
+    return thinking_config_to_google_value(config);
+  }
+  let level = match config {
+    ThinkingConfig::Auto => return Some(json!({ "includeThoughts": true })),
+    ThinkingConfig::Disabled => return None,
+    ThinkingConfig::Low => "LOW",
+    ThinkingConfig::Medium => "MEDIUM",
+    ThinkingConfig::High => "HIGH",
+    ThinkingConfig::Budget(n) => {
+      if *n <= 1024 {
+        "LOW"
+      } else if *n <= 8192 {
+        "MEDIUM"
+      } else {
+        "HIGH"
+      }
+    }
+    ThinkingConfig::Effort(s) => match s.to_ascii_lowercase().as_str() {
+      "minimal" | "low" => "LOW",
+      "high" => "HIGH",
+      _ => "MEDIUM",
+    },
+  };
+  Some(json!({ "thinkingLevel": level, "includeThoughts": true }))
 }
 
 /// Y10.3: the text of the `thought: true` parts — Gemini's reasoning
@@ -1668,6 +1720,18 @@ mod tests {
     assert_eq!(on["thinkingBudget"], 1024);
     let off = thinking_config_to_google_value(&ThinkingConfig::Disabled).unwrap();
     assert!(off.get("includeThoughts").is_none());
+
+    // Gemini 4 thinking models use `thinkingLevel` instead of `thinkingBudget`.
+    let g4_med =
+      thinking_config_to_google_value_for_model("gemini-4-hydrogen", &ThinkingConfig::Medium)
+        .unwrap();
+    assert_eq!(g4_med["thinkingLevel"], "MEDIUM");
+    assert_eq!(g4_med["includeThoughts"], true);
+    assert!(g4_med.get("thinkingBudget").is_none());
+    assert!(
+      thinking_config_to_google_value_for_model("gemini-4-hydrogen", &ThinkingConfig::Disabled)
+        .is_none()
+    );
   }
 
   #[test]
@@ -1776,25 +1840,43 @@ mod tests {
     assert_eq!(gc["thinkingConfig"]["thinkingBudget"], 1024);
     assert_eq!(gc["maxOutputTokens"], 16384);
 
-    // Gemini 3.5 Flash also counts thinking tokens against maxOutputTokens,
-    // whereas non-thinking / non-budget models (gemini-4-hydrogen,
-    // gemini-3.5-flash-lite) must not receive `thinkingBudget`.
-    let mut req_35 = req.clone();
-    req_35.model = "gemini-3.5-flash".to_string();
-    let body_35 = provider.build_request_body(&req_35);
-    assert_eq!(
-      body_35["generationConfig"]["thinkingConfig"]["thinkingBudget"],
-      1024
-    );
-    assert_eq!(body_35["generationConfig"]["maxOutputTokens"], 16384);
-
-    for non_budget in ["gemini-4-hydrogen", "gemini-3.5-flash-lite"] {
+    // Gemini 3.5 Flash and 3.8 Flash count thinking tokens against
+    // maxOutputTokens and accept `thinkingBudget`.
+    for budget_model in ["gemini-3.5-flash", "gemini-3.8-flash"] {
       let mut r = req.clone();
-      r.model = non_budget.to_string();
+      r.model = budget_model.to_string();
+      let b = provider.build_request_body(&r);
+      assert_eq!(
+        b["generationConfig"]["thinkingConfig"]["thinkingBudget"], 1024,
+        "{budget_model} must receive thinkingBudget guard"
+      );
+      assert_eq!(b["generationConfig"]["maxOutputTokens"], 16384);
+    }
+
+    // Gemini 4 Hydrogen rejects `thinkingBudget` with HTTP 400 and uses
+    // `thinkingLevel: "LOW"` + output headroom instead.
+    let mut req_g4 = req.clone();
+    req_g4.model = "gemini-4-hydrogen".to_string();
+    let body_g4 = provider.build_request_body(&req_g4);
+    assert_eq!(
+      body_g4["generationConfig"]["thinkingConfig"]["thinkingLevel"],
+      "LOW"
+    );
+    assert!(
+      body_g4["generationConfig"]["thinkingConfig"]
+        .get("thinkingBudget")
+        .is_none(),
+      "gemini-4-hydrogen must not receive thinkingBudget"
+    );
+    assert_eq!(body_g4["generationConfig"]["maxOutputTokens"], 16384);
+
+    for non_guarded in ["gemini-3.5-flash-lite", "gemini-4-argon"] {
+      let mut r = req.clone();
+      r.model = non_guarded.to_string();
       let b = provider.build_request_body(&r);
       assert!(
         b["generationConfig"].get("thinkingConfig").is_none(),
-        "{non_budget} must not receive thinkingBudget"
+        "{non_guarded} must not receive thinkingConfig guard"
       );
     }
 

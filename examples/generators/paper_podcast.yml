@@ -14,7 +14,7 @@
 # Example:
 #   yanshi workflow run examples/generators/paper_podcast.yml --timeout 300s \
 #     --input arxiv_url "https://arxiv.org/abs/2612.34628" \
-#     --input chat_model gemini-3.5-flash \
+#     --input chat_model gemini-4-hydrogen \
 #     --input tts_model gemini-3.8-flash-tts \
 #     --output-dir out/smat-podcast
 name: paper_podcast
@@ -49,17 +49,17 @@ inputs:
     description: "播客对话语言"
     default: "中文（简体）"
   chat_model:
-    description: "大纲策划、编剧与毒舌编辑使用的文本模型"
-    default: "gemini-3.5-flash"
+    description: "大纲策划、编剧与毒舌编辑使用的文本模型（推荐 gemini-4-hydrogen / gemini-3.8-flash）"
+    default: "gemini-4-hydrogen"
   tts_model:
     description: "原生多说话人语音合成模型（推荐 gemini-3.8-flash-tts / gemini-3.8-flash-lite-tts / gemini-2.5-pro-tts）"
     default: "gemini-3.8-flash-tts"
   host_voice:
-    description: "主持人（Host，理性沉稳、善于追问）预置音色"
-    default: "Charon"
+    description: "联合主播 A（Host，女声，轻快自然、善串联节奏与抛接案例）预置音色"
+    default: "Aoede"
   guest_voice:
-    description: "嘉宾（Guest，一线研究员/架构师、犀利克制）预置音色"
-    default: "Kore"
+    description: "首席拆解者 B（Guest，男声，沉稳磁性、深拆底层机制与系统权衡）预置音色"
+    default: "Charon"
   pause_ms:
     description: "幕与幕之间的自然呼吸停顿（毫秒）"
     default: 450
@@ -80,8 +80,8 @@ nodes:
           "has_arxiv": {{ arxiv_url != "" }},
           "has_source": {{ source != "" }},
           "chat_model": {{ chat_model | json_encode() }},
-          "target_cn_chars": {{ minutes * 270 }},
-          "target_en_words": {{ minutes * 150 }}
+          "target_cn_chars": {{ minutes * 305 }},
+          "target_en_words": {{ minutes * 165 }}
         }
 
   - id: fetch_arxiv
@@ -115,9 +115,9 @@ nodes:
 
         {% endfor %}{% endif %}{% if arxiv_id is defined and arxiv_id %}arXiv ID: {{ arxiv_id }}
 
-        {% endif %}{% if arxiv_expanded is defined and arxiv_expanded %}{{ arxiv_expanded | truncate(length=54000) }}
+        {% endif %}{% if arxiv_expanded is defined and arxiv_expanded %}{{ arxiv_expanded | truncate(length=64000) }}
 
-        {% elif arxiv_simple is defined and arxiv_simple %}{{ arxiv_simple | truncate(length=54000) }}
+        {% elif arxiv_simple is defined and arxiv_simple %}{{ arxiv_simple | truncate(length=64000) }}
 
         {% endif %}{% if extracted_pdf is defined and extracted_pdf %}{{ extracted_pdf | truncate(length=52000) }}
 
@@ -139,13 +139,14 @@ nodes:
         1. `counterintuitive_hook`：开场 15 秒就能钩住资深工程师的反直觉核心发现或颠覆性结论，拒绝平庸背景介绍。
         2. `old_paradigm_pain`：一针见血指出既有主流方法的根本死穴或工程代价。
         3. `concrete_analogy`：设计 1 个让一线系统/算法工程师瞬间听懂的具象类比，且必须严格贴合论文真实机制，不失真。
-        4. `key_mechanism_steps`：拆解 3–5 步核心机制，讲清它到底靠什么跑通。
-        5. `cited_benchmarks`：提炼 2–5 个原文中明确出现的关键实验数字与基线对比，并标注原文出处（如表/图/章节或分块编号）；**严禁编造或推算任何论文中未出现的数字**。
-        6. `sober_critique`：给出 2–3 条冷静质疑、隐藏代价、失效边界或生产落地风险，拒绝盲目吹捧。
-        7. `act_plan`：精确规划 {{ acts }} 幕推进节奏（第 1 幕抛钩子与旧范式痛点；中间幕深拆核心机制与类比；最后一幕核验硬核数据、冷静质疑与工程启示）。
+        4. `key_mechanism_steps`：拆解 3–5 步核心机制，讲清它到底靠什么跑通，保留关键原语/模块原名。
+        5. `engineering_tricks`：提炼 1–4 条最让一线工程师拍案叫绝的底层系统设计巧思（例如 KV Cache 前缀复用、显存/并发/通信/数据结构优化）以及原文中 1–2 个鲜活的具体运行案例或日志细节（如有）；**严禁捏造未在原文出现的机制或案例**。
+        6. `cited_benchmarks`：提炼 2–5 个原文中明确出现的关键实验数字与基线对比，保留评测基准和工具原名（如 ProgramBench、FFmpeg、SMT-COMP、GROMACS 等）并标注原文出处（如表/图/章节或分块编号）；**严禁编造或推算任何论文中未出现的数字**。
+        7. `sober_critique`：给出 2–3 条冷静质疑、隐藏代价（如真实算力/API 花费）、失效边界或生产落地风险，拒绝盲目吹捧。
+        8. `act_plan`：精确规划 {{ acts }} 幕推进节奏（第 1 幕抛钩子与旧范式痛点；中间幕深拆核心机制、具象类比与底层工程巧思/案例；最后一幕核验硬核数据、冷静质疑与工程启示）。
 
         论文材料：
-        {{ paper_text | truncate(length=56000) }}
+        {{ paper_text | truncate(length=64000) }}
 
   - id: outline
     type: llm
@@ -166,6 +167,7 @@ nodes:
           - old_paradigm_pain
           - concrete_analogy
           - key_mechanism_steps
+          - engineering_tricks
           - cited_benchmarks
           - sober_critique
           - act_plan
@@ -179,6 +181,11 @@ nodes:
             type: array
             minItems: 2
             maxItems: 6
+            items: { type: string }
+          engineering_tricks:
+            type: array
+            minItems: 1
+            maxItems: 4
             items: { type: string }
           cited_benchmarks:
             type: array
@@ -223,26 +230,27 @@ nodes:
       target_en_words: "{{ nodes.options.outputs.target_en_words }}"
     parameters:
       template: |
-        你是顶级深度科技播客编剧，擅长写出类似 NotebookLM Deep Dive 那样自然、有智性张力、信息密度极高的双人对话。
+        你是顶级深度科技播客编剧，擅长写出类似 NotebookLM Deep Dive 那样节奏紧凑、真情实感、高信息密度的双联合主播深度对谈。
         请严格基于下方节目大纲与原文事实，用「{{ language }}」撰写共 {{ acts }} 幕的双人对话初稿（目标总时长约 {{ minutes }} 分钟：中文总计约 {{ target_cn_chars }} 字，英文约 {{ target_en_words }} 词，均匀分配到每一幕）。
 
-        角色分工（构建真实信息差，拒绝捧哏复读）：
-        - `Host`：理性沉稳、代表听众直觉与怀疑精神的技术主持人。核心职责是开场抛反直觉钩子、在听众卡壳处顺势打断追问（“等等，那不会乱成一锅粥吗？”“省下来的钱到底是从哪抠出来的？”）、替听众做冷静压力测试。
-        - `Guest`：把这篇论文吃透的一线系统架构师/研究员。核心职责是用大纲里的具象类比把底层原理讲透、拿出带出处的硬核实验数字一锤定音、面对 Host 尖锐追问时坦诚给出局限与适用边界。
+        角色定位（双联合主播 Co-Host Duo——两人都把论文吃透了，严禁写成“外行记者提问 + 专家单口念稿”！）：
+        - `Host`（女声联合主播）：轻快自然、有网感、同样通读过全文。开场直面一线工程师的真实痛点；会自己抛出具体原语名、关键基准数据或原文里的鲜活运行案例（而不是只当提问工具人）；擅长用短句接过 `Guest` 的半句话、帮听众做类比补刀，并在关键处替听众犀利追问隐藏成本与失败边界。**提问轮次占比控制在 35%–45% 左右，严禁连续超过 2 轮都在发问**。
+        - `Guest`（男声首席拆解者）：沉稳有掌控感的一线系统架构师。主讲核心机制、具象类比、大纲 `engineering_tricks` 里的底层系统巧思（如 KV Cache 复用、数据结构/并发优化）以及数据背后的真实成因；会自然留出话口让 `Host` 顺势接出下一条指标或案例；面对 `Host` 对成本和失效边界的追问时冷静直面 `sober_critique`，不吹捧、不回避。
 
         编剧铁律：
-        1. **冷开场**：第 1 幕第一句直接抛出反直觉现象或痛点，**严禁**出现“大家好，欢迎收听本期节目”“今天我们来聊聊”等寒暄开场。
-        2. **自然短轮次**：每幕 8–14 轮交替对话，每轮 1–3 句口语短句；有短促插话追问，也有清晰展开，杜绝念稿式大段独白。
-        3. **真实承接**：下一轮必须真正接住上一轮的话茬（反问、拆解、补充或转折），严禁每轮机械使用“没错！”“太精彩了！”“非常好的问题！”开头。
-        4. **事实零幻觉**：涉及的任何指标、方法名、百分比、硬件/算力细节必须来自大纲与原文材料；如果输入带有 `[chunk_id]` 标记，可在对应轮次填写 `chunk_id`。
-        5. **每幕给出 `vocal_direction`**：用一句简练的播音指导描述本幕整体氛围与节奏（例如“开场悬念感强、节奏轻快自然，像两位老友在咖啡馆讨论刚读完的硬核论文”），供语音合成模型调控情绪。
-        6. **利落收尾**：最后一幕用一句有余味的工程启示自然结束，严禁“感谢收听我们下期再见”式广播套话。
+        1. **直面工程师冷开场**：第 1 幕第一句由 `Host` 直接抛出工程师亲历的痛点或反直觉现象（例如“如果你最近在写多智能体系统，第一步大概都是……”），**严禁**“大家好，欢迎收听”“今天我们来聊聊”等寒暄。
+        2. **高频短轮次与接半句话**：每幕 **10–14 轮**交替对话（3 幕合计 30–38 轮）；**每轮严格控制在 15–70 个中文字符（1–3 句口语短句）**，其中**至少 30% 的轮次是 ≤35 字的轻快接话、补半句话或短促追问**，杜绝超过 85 字的念稿式长独白。
+        3. **真实抛接与零塑料捧哏**：下一轮必须真正接住上一轮的话茬（补半句、举例、反问、转折或拆解），**严禁**用“没错！”“确实！”“这是真的！”“你说得太准了！”“好问题！”“太精彩了！”“应付不了”等机械捧哏开头。
+        4. **保留硬核技术专名**：自然保留一线工程师耳熟能详的英文方法名、系统术语、工具与评测基准原名（如论文名、`Orchestrator`、`KV Cache`、`FFmpeg`、`SMT-COMP`、`GROMACS`、核心原语名等），绝不要过度汉化成模糊泛称。
+        5. **事实零幻觉**：涉及的任何指标、方法名、百分比、硬件/算力细节、案例日志必须来自大纲与原文材料；如果输入带有 `[chunk_id]` 标记，可在对应轮次填写 `chunk_id`。
+        6. **每幕给出 `vocal_direction`**：用一句简练自然的中文播音指导描述本幕氛围与语速（例如“两位资深工程师轻松自然、节奏明快的中文技术对谈，女声灵动有网感，男声沉稳清晰，有真实停顿与接话感”），供 Gemini 多说话人 TTS 调控情绪。
+        7. **利落收尾**：最后一幕由 `Host` 或两人配合用一句有余味的工程启示自然结束，严禁“感谢收听我们下期再见”式广播套话。
 
         节目策划大纲（JSON）：
         {{ plan | json_encode() }}
 
-        原文核心材料（供核对细节）：
-        {{ paper_text | truncate(length=22000) }}
+        原文核心材料（供核对细节与运行案例）：
+        {{ paper_text | truncate(length=32000) }}
 
   - id: draft_script
     type: llm
@@ -273,7 +281,7 @@ nodes:
                 turns:
                   type: array
                   minItems: 4
-                  maxItems: 20
+                  maxItems: 24
                   items:
                     type: object
                     required: [speaker, text]
@@ -297,16 +305,18 @@ nodes:
         必做 4 项硬性清洗：
         1. **砍掉一切 AI 套话与塑料捧哏**：
            - 彻底删除或重写“大家好”“欢迎收听”“今天我们来聊聊”“非常令人兴奋”“极具启发意义”“总的来说”“综上所述”“感谢收听”“下期再见”等广播腔和书面连接词；
-           - 检查相邻轮次开头：把重复出现的“没错，”“是的，”“好问题，”“太棒了，”“确实，”改成更自然的口语承接、直奔主题或带情绪的追问。
-        2. **TTS 朗读友好化（消除乱读与吞字）**：
+           - 检查每一轮开头：把机械重复的“没错，”“是的，”“确实，”“这是真的，”“你说得太准了，”“好问题，”“太棒了，”“应付不了，”全部改写成直接切入、补半句话或自然口语承接。
+        2. **TTS 朗读友好化（保留核心技术专名，消除符号与连读陷阱）**：
+           - **必须保留**一线工程师耳熟能详的标准英文方法名、系统术语、工具与评测基准原名（如 `SMAT`、`Orchestrator`、`KV Cache`、`Transformer`、`FFmpeg`、`SMT-COMP`、`GROMACS`、`ProgramBench` 及关键原语名），**严禁把这些专名过度汉化成“新架构”“音频处理赛道”“求解器大赛”等模糊泛称**；生僻全大写缩写首次出现时可顺带用自然口语带过含义；
            - **彻底移除**所有 Markdown 标记（`**`、`*`、`` ` ``、`#`）、LaTeX 公式、方括号文献引用（如 `[1]`、`[12, 15]`）、URL 链接以及括号舞台提示（如 `（笑）`、`（停顿）`、`[轻笑]`）；
-           - **符号、公式与数据全部转为自然口语读法**（以中文为例：`+8.36 pp` → `高出八点三六个百分点`，`35.1%` → `百分之三十五点一`，`Union@16` → `Union at 16`，`SO(3)` → `S O 三`，`10×` → `十倍`，`~` → `大约`，`->` → `到`，`arXiv:2612.34628` 等编号无需念出除非必要且应写成顺口读法）；
-           - 保留常用且 TTS 发音清晰的技术英文名（如 KV Cache、Transformer、SMAT、FFmpeg），生僻全大写缩写首次出现时顺带用自然口语解释一遍；
-           - 严禁在 `text` 字段里再次写 `Host:` 或 `Guest:` 前缀，也严禁在 `text` 里夹带导演指令。
-        3. **节奏与字数把控**：
-           - 保留所有幕数与核心信息差，删掉空转复述的废话，让每一句都像真人在耳边聊天一样利落好听。
-        4. **数值与事实最终核验**：
-           - 对照节目大纲中的 `cited_benchmarks`，确认所有关键数字、对比对象和局限性未被改错或夸大。
+           - **中文轮次严禁以长英文专名直接开头**：当语言为中文时，若某一轮原本以英文方法名或评测集名起头（如 `Terminal-Bench 4.1 也排除了……`、`ProgramBench 上……`），必须在句首补一个自然中文引导词（如 `另外在 Terminal-Bench 4.1 上，也排除了……`、`再看 ProgramBench，……`），避免多语言 TTS 将该轮首句误判为英文而用英文口音乱读后续汉字；
+           - **避开中英混读连读陷阱与符号乱读**：含 `@` 的指标（如 `Union@16`、`Pass@1`）改写为清晰的中文口语或不易吞音读法（如 `十六次独立运行的并集 Union 16`、`Pass 1`），**不要写成 `Union at 16`**（中文语境下 TTS 极易把 `Union at` 吞读成 `Anin`）；数学与数据符号转为自然中文口语（`+8.36 pp` → `高出八点三六个百分点`，`35.1%` → `百分之三十五点一`，`$4,595` → `四千五百九十五美元`，`SO(3)` → `S O 三`，`10×` → `十倍`，`~` → `大约`，`->` → `到`）；arXiv 编号无需硬念；
+           - 严禁在 `text` 字段里再次写 `Host:` 或 `Guest:` 前缀，严禁夹带导演指令，严禁包含换行符。
+        3. **双联合主播节奏终检**：
+           - 严禁出现单轮超过 85 字的冗长独白——如发现过长轮次，拆成两轮自然交替的 `Host`/`Guest` 抛接，保持交替发言（不要连续两轮同一说话人）；
+           - 确认 `Host` 不仅在提问，也有主动贡献原语/数据/案例与接半句话的高光，避免沦为单向采访。
+        4. **数值、工程巧思与事实最终核验**：
+           - 对照节目大纲中的 `engineering_tricks`、`cited_benchmarks` 和 `sober_critique`，确认所有关键数字、底层工程细节、对比基线和局限性均精准落地、未被改错或遗漏。
 
         请在 `editor_notes` 中简要列出你本轮砍掉的套话与清洗的关键符号，方便验收。
 
@@ -348,7 +358,7 @@ nodes:
                 turns:
                   type: array
                   minItems: 4
-                  maxItems: 20
+                  maxItems: 24
                   items:
                     type: object
                     required: [speaker, text]
@@ -368,7 +378,8 @@ nodes:
     parameters:
       output_format: json
       template: |
-        {"items": [{% for act in final_script.acts %}{% set_global act_lines = "" %}{% for t in act.turns %}{% set clean_line = t.text | replace(from="\n", to=" ") | trim %}{% if clean_line != "" %}{% if act_lines != "" %}{% set_global act_lines = act_lines ~ "\n" %}{% endif %}{% set_global act_lines = act_lines ~ t.speaker ~ ": " ~ clean_line %}{% endif %}{% endfor %}{"act_number": {{ act.act_number }}, "act_title": {{ act.act_title | json_encode() }}, "model": {{ tts_model | json_encode() }}, "instructions": {{ act.vocal_direction | json_encode() }}, "speakers": [{"speaker": "Host", "voice": {{ host_voice | json_encode() }}}, {"speaker": "Guest", "voice": {{ guest_voice | json_encode() }}}], "script": {{ act_lines | json_encode() }}}{% if not loop.last %},{% endif %}{% endfor %}]}
+        {% set nl = "
+        " %}{"items": [{% for act in final_script.acts %}{% set_global act_lines = "" %}{% for t in act.turns %}{% set clean_line = t.text | replace(from=nl, to=" ") | replace(from="\n", to=" ") | trim %}{% if clean_line != "" %}{% if act_lines != "" %}{% set_global act_lines = act_lines ~ nl %}{% endif %}{% set_global act_lines = act_lines ~ t.speaker ~ ": " ~ clean_line %}{% endif %}{% endfor %}{"act_number": {{ act.act_number }}, "act_title": {{ act.act_title | json_encode() }}, "model": {{ tts_model | json_encode() }}, "instructions": {{ act.vocal_direction | json_encode() }}, "speakers": [{"speaker": "Host", "voice": {{ host_voice | json_encode() }}}, {"speaker": "Guest", "voice": {{ guest_voice | json_encode() }}}], "script": {{ act_lines | json_encode() }}}{% if not loop.last %},{% endif %}{% endfor %}]}
 
   - id: voice_acts
     type: map
