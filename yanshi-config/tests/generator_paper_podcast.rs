@@ -67,6 +67,8 @@ fn paper_podcast_template_validates_strictly_and_builds_flow() {
   );
   assert_eq!(defaults["host_voice"], FlowValue::Json(json!("Aoede")));
   assert_eq!(defaults["guest_voice"], FlowValue::Json(json!("Charon")));
+  assert_eq!(defaults["bitrate"], FlowValue::Json(json!("96k")));
+  assert_eq!(defaults["channels"], FlowValue::Json(json!(1)));
 
   let outline = def
     .nodes
@@ -386,6 +388,13 @@ async fn paper_podcast_runs_three_stage_script_and_whole_act_multi_speaker_tts()
   let deliverable = Deliverable::from_value(value.clone()).expect("matches Deliverable contract");
   assert_eq!(deliverable.kind, DeliverableKind::AudioOverview);
   assert_eq!(deliverable.files[0].mime_type, "audio/mpeg");
+  assert!(
+    deliverable.content["duration"]
+      .as_str()
+      .is_some_and(|d| d.contains(':')),
+    "expected MM:SS duration in deliverable content: {}",
+    deliverable.content
+  );
   assert_eq!(
     deliverable.content["acts"].as_array().map(Vec::len),
     Some(2)

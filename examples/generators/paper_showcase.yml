@@ -88,6 +88,18 @@ inputs:
   target_lufs:
     description: "播客响度标准化目标（LUFS）"
     default: -16
+  bitrate:
+    description: "播客 MP3 输出码率（人声播客推荐 96k，约 3 MB/5 分钟；音乐/高保真可用 192k）"
+    default: "96k"
+  channels:
+    description: "播客声道数（1=单声道人声播客体积减半无听感损失，2=立体声）"
+    default: 1
+  publish_date:
+    description: "可选发布日期（YYYY-MM-DD，用于生成 podcasts/<slug>/episode.yaml 的 date 字段）"
+    default: ""
+  episode_id:
+    description: "可选播客节目序号（用于生成 episode.yaml 的 id 字段）"
+    default: 1
 
 nodes:
   - id: options
@@ -164,12 +176,14 @@ nodes:
         1. `paper_id`：论文编号（优先使用 `arXiv` 编号如 `2612.34628`，无则留简短标识）；`paper_slug`：短横线英文标识（如 `smat-arch`）；`paper_label`（如 `SMAT (arXiv:2612.34628)`）；`paper_title`：论文英文原题；`domain_zh`（如 `多智能体与集体智能`）；`stack_tags`（如 `Multi-Agent · Self-Organizing · KV-Cache Safe`）。
         2. `editorial_note_zh` / `editorial_note_en`：各 1 段高密度旗舰编辑导读（中文约 130–200 字，英文约 45–70 词），直击旧范式破局点、核心机制与 2–3 个带基准名的硬核实验结论。
         3. `diagram_title_zh` / `diagram_title_en`、`diagram_caption_zh` / `diagram_caption_en`：用于站点双主题架构图卡片的标题与图注（说明主链路、核心升级与关键数据流）。
-        4. `audio_title_zh` / `audio_title_en`：用于精读播客与站内音频条的中英标题。
+        4. `audio_title_zh` / `audio_title_en`：用于精读播客与站内音频条的中英标题；`podcast_tags`：2–3 枚可复用的领域标签（如 `["多智能体", "Agent"]`、`["视觉表征", "世界模型"]`、`["语音安全", "音频模型"]`，严禁单篇论文缩写孤儿标签，也不要重复一级分类 `论文精读`）。
         5. `figure_visual_notes`：逐项复盘论文原 PDF 中关键架构图（Figure 1/2 等）的视觉结构、阶段划分、分支走向、张量/数据维度与与旧方法的对照差异（如未附 PDF 则基于方法章节重建）。
         6. `arch_topology_brief`：为 `SpecDraw` `{{ diagram_kind }}` 绘图引擎准备的精确结构蓝图：明确 3–5 个层次（每层 2–3 个核心节点）、每节点精炼标题与副标题（含真实维度/原语/关键指标）、6–12 条有向边（区分唯一一条 `main` 主链路 `step: 1..N`、次级 `normal` 流与 `dashed` 训练/约束/辅助路径）及 3 条图例说明。
-        7. `engineering_tricks`：1–4 条最让一线工程师拍案叫绝的底层系统/算法巧思与原文鲜活案例。
-        8. `key_benchmarks`：3–5 组原文最具代表性的锚点实验数字、基线对比与图表/章节出处（严禁虚构）。
-        9. `sober_critique`：2–3 条冷静质疑、隐藏成本、失效边界或生产落地风险。
+        7. `concrete_analogy`：设计 1 个让一线系统/算法工程师瞬间听懂的具象类比，必须严格贴合论文真实机制、不失真。
+        8. `engineering_tricks`：1–4 条最让一线工程师拍案叫绝的底层系统/算法巧思与原文鲜活案例。
+        9. `key_benchmarks`：3–5 组原文最具代表性的锚点实验数字、基线对比与图表/章节出处（严禁虚构）。
+        10. `sober_critique`：2–3 条冷静质疑、隐藏成本、失效边界或生产落地风险。
+        11. `closing_question`：设计 1 个抛给一线听众、能引发工程反思的开放式收尾问题（紧扣论文核心权衡与工程师日常工作流，拒绝学术摘要式总结）。
 
         文本与 LaTeX 补充材料：
         {{ supplement | truncate(length=52000) }}
@@ -202,11 +216,14 @@ nodes:
           - diagram_caption_en
           - audio_title_zh
           - audio_title_en
+          - podcast_tags
           - figure_visual_notes
           - arch_topology_brief
+          - concrete_analogy
           - engineering_tricks
           - key_benchmarks
           - sober_critique
+          - closing_question
         properties:
           paper_id: { type: string }
           paper_slug: { type: string }
@@ -222,8 +239,14 @@ nodes:
           diagram_caption_en: { type: string }
           audio_title_zh: { type: string }
           audio_title_en: { type: string }
+          podcast_tags:
+            type: array
+            minItems: 2
+            maxItems: 3
+            items: { type: string }
           figure_visual_notes: { type: string }
           arch_topology_brief: { type: string }
+          concrete_analogy: { type: string }
           engineering_tricks:
             type: array
             minItems: 1
@@ -246,6 +269,7 @@ nodes:
             minItems: 1
             maxItems: 4
             items: { type: string }
+          closing_question: { type: string }
 
   # ── Step 2: SpecDraw IR v0.1 Authoring + Deterministic MCP Self-Healing ──
   - id: draft_specdraw_prompt
@@ -575,12 +599,16 @@ nodes:
     parameters:
       format: yaml
 
+  # `episode` is referenced optionally via `input_mapping` (not in `dependencies`)
+  # so concurrent scheduling orders `editorial_yaml_text` after `episode` when
+  # `include_podcast: true` and still runs cleanly when `episode` is skipped.
   - id: editorial_yaml_text
     type: template
     dependencies: ["analyze_paper", "options"]
     input_mapping:
       analysis: "{{ nodes.analyze_paper.outputs.output }}"
       want_podcast: "{{ nodes.options.outputs.want_podcast }}"
+      audio_duration: "{{ nodes.episode.outputs.episode_duration }}"
     parameters:
       template: |
         featured: true
@@ -599,11 +627,12 @@ nodes:
             spec: "arch.specdraw.yaml"
             produced_by: "SpecDraw"
             produced_url: "https://github.com/specdraw/specdraw"
-        {% if want_podcast %}audio:
+        {% if want_podcast %}{% set clean_id = analysis.paper_id | trim | lower | replace(from="arxiv:", to="") | replace(from=".", to="-") | replace(from="/", to="-") | replace(from=" ", to="-") %}{% if clean_id != "" %}{% set pod_slug = "paper-" ~ clean_id %}{% else %}{% set pod_slug = "paper-" ~ analysis.paper_slug %}{% endif %}audio:
           title_zh: {{ analysis.audio_title_zh | json_encode() }}
           title_en: {{ analysis.audio_title_en | json_encode() }}
-          file: "audio.mp3"
-          lang: "zh"
+          podcast_slug: {{ pod_slug | json_encode() }}
+        {% if audio_duration is defined and audio_duration %}  duration: {{ audio_duration | json_encode() }}
+        {% endif %}  lang: "zh"
           produced_by: "Yanshi"
         {% endif %}
 
@@ -612,6 +641,36 @@ nodes:
     dependencies: ["editorial_yaml_text"]
     input_mapping:
       markdown: "{{ nodes.editorial_yaml_text.outputs.output }}"
+    parameters:
+      format: yaml
+
+  - id: episode_yaml_text
+    type: template
+    dependencies: ["analyze_paper", "podcast_polished", "episode", "options"]
+    run_if: "{{ nodes.options.outputs.want_podcast }}"
+    input_mapping:
+      analysis: "{{ nodes.analyze_paper.outputs.output }}"
+      audio_duration: "{{ nodes.episode.outputs.episode_duration }}"
+    parameters:
+      template: |
+        {% set raw_id = analysis.paper_id | trim | replace(from="arXiv:", to="") | replace(from="arxiv:", to="") %}{% set ep_desc = "基于 arXiv:" ~ raw_id ~ " 精读：" ~ analysis.editorial_note_zh %}{% set ep_link = "/papers/" ~ raw_id %}id: {{ episode_id }}
+        title: {{ analysis.audio_title_zh | json_encode() }}
+        description: {{ ep_desc | json_encode() }}
+        duration: {% if audio_duration is defined and audio_duration %}{{ audio_duration | json_encode() }}{% else %}"00:00"{% endif %}
+        date: {{ publish_date | json_encode() }}
+        audio_url: "audio.mp3"
+        category: "论文精读"
+        tags:
+        {% for tag in analysis.podcast_tags %}  - {{ tag | json_encode() }}
+        {% endfor %}link_url: {{ ep_link | json_encode() }}
+        link_label: "阅读论文精读与双主题架构图 →"
+
+  - id: episode_yaml
+    type: render_markdown
+    dependencies: ["episode_yaml_text"]
+    run_if: "{{ nodes.options.outputs.want_podcast }}"
+    input_mapping:
+      markdown: "{{ nodes.episode_yaml_text.outputs.output }}"
     parameters:
       format: yaml
 
@@ -630,15 +689,30 @@ nodes:
         你是顶级深度科技播客编剧，擅长写出类似 NotebookLM Deep Dive 那样节奏紧凑、真情实感、高信息密度的双联合主播深度对谈。
         请严格基于下方论文分析与原文事实，用「{{ language }}」撰写共 {{ acts }} 幕的双人对话初稿（目标总时长约 {{ minutes }} 分钟：中文总计约 {{ target_cn_chars }} 字，英文约 {{ target_en_words }} 词，均匀分配到每一幕）。
 
-        角色定位（双联合主播 Co-Host Duo，平等交锋，严禁写成“记者提问 + 专家答疑”）：
+        角色定位（双联合主播 Co-Host Duo——两个吃透论文的老工程师平等交锋，严禁写成“记者提问 + 专家答疑”，也严禁写成“把技术博客按奇偶句拆开朗读”）：
         - `Host`（女声联合主播）：轻快灵动、工程直觉极敏锐、同样吃透论文。每幕必须有 2–3 轮主动抛干货（案例、数据或架构质疑）的陈述轮，`Host` 问句轮次占比严格控制在 35%–50%，严禁连续超过 2 轮发问或出现 4–8 字工具人短问。
-        - `Guest`（男声首席拆解者）：沉稳犀利的一线系统架构师，主拆核心机制、底层工程巧思（`engineering_tricks`）与冷静批评（`sober_critique`），每幕 1–2 次用 15–35 字短句接住案例或反抛悬念。
+        - `Guest`（男声首席拆解者）：沉稳犀利的一线系统架构师，主拆核心机制、具象类比（`concrete_analogy`）、底层工程巧思（`engineering_tricks`）与冷静批评（`sober_critique`），每幕 1–2 次用 15–35 字短句接住案例或反抛悬念。
 
-        编剧铁律：
-        1. 场景代入冷开场，严禁“大家好欢迎收听”；每幕 10–14 轮（3 幕共 32–40 轮），全集 ≤35 字短轮占 25%–40%，严禁 >85 字独白；每幕安排 1–2 处真实「半句接龙」（`——` 悬停由对方自然接完）与口语缓冲（“说白了”“换句话说”），避免长前置定语。
-        2. 听觉数字预算：每轮最多 1–2 个数字，5 分钟精选 6–10 个核心锚点，口语取整（绝不念三位以上小数或带角分金额），每个数字紧跟具象工程体感。
-        3. 保留行业公认术语、评测基准与主方法名，首次连续提及一组英文核心原语时附 2 字中文随口注脚；过滤论文自造生僻基线缩写、内部日志编号与源码文件名后缀；禁用视觉谐音梗（如“钞能力”）；第 3 幕用抛给一线工程师的开放式反思问题收尾，严禁总结说教与“感谢收听”。
-        4. 每幕给出简练自然的中文 `vocal_direction`。
+        正反对话质感对照（下例为虚构的分布式存储论文片段，仅示范节奏与平等交锋质感，严禁照抄措辞）：
+        - 差（记者纯采访，或像两人在翻 PPT 轮读博客）：
+          Host: 具体到系统架构，这篇论文用了哪些核心设计？
+          Guest: 它用了双层索引，在测试里吞吐量是百分之六十七点七八，延迟十七点一七二三毫秒。
+          Host: 还有吗？
+        - 好（真打断、真半句接龙、双人轮流抛干货、口语松弛、数字讲人话）：
+          Host: 等等，所有节点都能同时写元数据，主备之间不直接锁死成一锅粥吗？
+          Guest: 妙就妙在这，说白了元数据放共享日志就地合并，但每个节点的本地读视图只做末尾追加——
+          Host: 绝不回改旧页！那页缓存的预读流水线完全没被打断。我看他们压测里，小包吞吐直接翻了一倍多，尾延迟还砍了近四成。
+          Guest: 对，但你注意到后面那张崩溃恢复表没有？只要磁盘写满触发全量压缩，这套优势立马吐回去一半。
+
+        三幕推进与编剧铁律：
+        1. **三幕悬念推进**：第 1 幕从日常工程痛点场景代入冷开场，严禁“大家好欢迎收听”，只抛 1 个最锋利的反直觉钩子并用 `concrete_analogy` 立住画面（把详细基准留到第 3 幕验真，不要前 30 秒一次性剧透完）；中间幕围绕“为什么不会乱、底层为什么反而更省/更准”深拆核心机制与 `engineering_tricks`；第 3 幕精选 2–3 组硬核锚点验真后急转入 `sober_critique`（隐藏成本与失效边界），最后自然落到 `closing_question` 留白收尾，严禁学术总结与“感谢收听”。
+        2. **长短交错与半句接龙**：每幕 10–14 轮（3 幕共 32–40 轮），全集 ≤35 字短轮占 25%–40%，严禁 >85 字独白；每幕安排 1–2 处真实「半句接龙」（`——` 悬停由对方自然接完）与口语缓冲（“说白了”“换句话说”），避免长前置定语与 PPT 转场句。
+        3. **听觉数字预算**：每轮最多 1–2 个数字，5 分钟精选 6–10 个核心锚点，口语取整（绝不念三位以上小数或带角分金额），每个数字紧跟具象工程体感。
+        4. **专名注脚与纯听觉卫生**：保留行业公认术语、评测基准与主方法名，首次连续提及一组英文核心原语时附 2 字中文随口注脚；过滤论文自造生僻基线缩写、内部日志编号与源码文件名后缀；禁用视觉谐音梗（如“钞能力”）；每幕给出简练自然的中文 `vocal_direction`。
+
+        关键叙事锚点（务必自然融入对谈）：
+        - 具象类比：{{ analysis.concrete_analogy }}
+        - 收尾开放反思：{{ analysis.closing_question }}
 
         论文结构化分析（JSON）：
         {{ analysis | json_encode() }}
@@ -819,12 +893,15 @@ nodes:
       dark_svg_file: "{{ nodes.arch_dark_svg.outputs.arch_dark_svg_output }}"
       spec_yaml_file: "{{ nodes.arch_specdraw_yaml.outputs.arch_specdraw_yaml_output }}"
       editorial_file: "{{ nodes.editorial_yaml.outputs.editorial_yaml_output }}"
+      episode_yaml_file: "{{ nodes.episode_yaml.outputs.episode_yaml_output }}"
       mp3_file: "{{ nodes.episode.outputs.episode_output }}"
       mp3_lufs: "{{ nodes.episode.outputs.episode_lufs }}"
+      mp3_duration: "{{ nodes.episode.outputs.episode_duration }}"
+      mp3_seconds: "{{ nodes.episode.outputs.episode_seconds }}"
     parameters:
       output_format: json
       template: |
-        {"deliverable": {
+        {% set clean_id = analysis.paper_id | trim | lower | replace(from="arxiv:", to="") | replace(from=".", to="-") | replace(from="/", to="-") | replace(from=" ", to="-") %}{% if clean_id != "" %}{% set pod_slug = "paper-" ~ clean_id %}{% else %}{% set pod_slug = "paper-" ~ analysis.paper_slug %}{% endif %}{"deliverable": {
           "kind": "report",
           "title": {{ analysis.diagram_title_zh | json_encode() }},
           "content": {
@@ -848,8 +925,12 @@ nodes:
               "arch.dark.svg": {{ dark_svg_file | json_encode() }},
               "arch.specdraw.yaml": {{ spec_yaml_file | json_encode() }},
               "editorial.yaml": {{ editorial_file | json_encode() }}{% if mp3_file is defined and mp3_file %},
+              "podcast_slug": {{ pod_slug | json_encode() }},
+              "episode.yaml": {{ episode_yaml_file | json_encode() }},
               "audio.mp3": {{ mp3_file | json_encode() }},
-              "audio_lufs": {{ mp3_lufs | json_encode() }}{% endif %}
+              "audio_lufs": {{ mp3_lufs | json_encode() }},
+              "audio_duration": {{ mp3_duration | json_encode() }},
+              "audio_seconds": {{ mp3_seconds | json_encode() }}{% endif %}
             }
           },
           "citations": [{% for b in analysis.key_benchmarks %}{% set q = b.metric ~ ": " ~ b.value ~ " (" ~ b.baseline_comparison ~ ") [" ~ b.source_locator ~ "]" %}{"source_id": {% if arxiv_url != "" %}{{ arxiv_url | json_encode() }}{% elif pdf_source != "" %}{{ pdf_source | json_encode() }}{% else %}"paper_text"{% endif %}, "chunk_id": "", "quote": {{ q | truncate(length=300) | json_encode() }}}{% if not loop.last %},{% endif %}{% endfor %}],
@@ -857,7 +938,8 @@ nodes:
             {"node_id": "arch_light_svg", "name": {{ light_svg_file | split(pat="/") | last | json_encode() }}, "mime_type": "image/svg+xml", "role": "primary"},
             {"node_id": "arch_dark_svg", "name": {{ dark_svg_file | split(pat="/") | last | json_encode() }}, "mime_type": "image/svg+xml", "role": "asset"},
             {"node_id": "arch_specdraw_yaml", "name": {{ spec_yaml_file | split(pat="/") | last | json_encode() }}, "mime_type": "text/yaml", "role": "asset"},
-            {"node_id": "editorial_yaml", "name": {{ editorial_file | split(pat="/") | last | json_encode() }}, "mime_type": "text/yaml", "role": "asset"}{% if mp3_file is defined and mp3_file %},
+            {"node_id": "editorial_yaml", "name": {{ editorial_file | split(pat="/") | last | json_encode() }}, "mime_type": "text/yaml", "role": "asset"}{% if episode_yaml_file is defined and episode_yaml_file %},
+            {"node_id": "episode_yaml", "name": {{ episode_yaml_file | split(pat="/") | last | json_encode() }}, "mime_type": "text/yaml", "role": "asset"}{% endif %}{% if mp3_file is defined and mp3_file %},
             {"node_id": "episode", "name": {{ mp3_file | split(pat="/") | last | json_encode() }}, "mime_type": "audio/mpeg", "role": "primary"}{% endif %}
           ]
         }}

@@ -103,8 +103,94 @@ mod mcp_tests {
       FlowValue::Json(json!(["specdraw", "mcp"]))
     );
     assert_eq!(defaults["include_podcast"], FlowValue::Json(json!(false)));
+    assert_eq!(defaults["bitrate"], FlowValue::Json(json!("96k")));
+    assert_eq!(defaults["channels"], FlowValue::Json(json!(1)));
 
     build_flow_from_definition(&def, Some("mock-model")).expect("flow builds");
+  }
+
+  /// Verify that `editorial_yaml_text` and `episode_yaml_text` render valid,
+  /// zero-redundancy drop-in YAML (`podcast_slug` + `duration` + reusable
+  /// domain `tags` + `/papers/<id>` cross-link) without requiring `ffmpeg` or
+  /// mock LLM global env state.
+  #[tokio::test]
+  async fn paper_showcase_zero_redundancy_editorial_and_episode_yaml_templates() {
+    let mut def = parse_workflow_definition(&paper_showcase_yaml()).expect("parses");
+    let mut selected = Vec::new();
+    for mut node in def.nodes {
+      if node.id == "editorial_yaml_text" || node.id == "episode_yaml_text" {
+        node.dependencies.clear();
+        node.input_mapping.clear();
+        node.run_if = None;
+        selected.push(node);
+      }
+    }
+    assert_eq!(selected.len(), 2, "expected editorial & episode yaml nodes");
+    def.nodes = selected;
+
+    let analysis = json!({
+      "paper_id": "2612.34628",
+      "paper_slug": "smat-arch",
+      "editorial_note_zh": "SMAT 废除中心编排器，用 8 个通用原语实现全员等权自组织。",
+      "editorial_note_en": "SMAT removes orchestrators in favor of 8 equal-peer primitives.",
+      "diagram_title_zh": "SMAT 架构",
+      "diagram_title_en": "SMAT Architecture",
+      "diagram_caption_zh": "主链路高亮",
+      "diagram_caption_en": "Main path highlighted",
+      "audio_title_zh": "SMAT 深度对话：废除编排器的全员等权智能体团队",
+      "audio_title_en": "SMAT Audio Deep Dive: Equal-Peer Self-Managing Agent Teams",
+      "podcast_tags": ["多智能体", "Agent"]
+    });
+    let mut inputs: HashMap<String, FlowValue> = [
+      ("analysis", analysis),
+      ("want_podcast", json!(true)),
+      ("audio_duration", json!("04:24")),
+      ("publish_date", json!("2026-12-26")),
+      ("episode_id", json!(4)),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), FlowValue::Json(v)))
+    .collect();
+    apply_declared_inputs(&def, &mut inputs).expect("defaults");
+
+    let runs = tempfile::TempDir::new().expect("runs");
+    let state = build_flow_from_definition(&def, Some("mock-model"))
+      .expect("builds")
+      .execute_from_inputs_with_config(
+        inputs,
+        FlowExecutionConfig::serial().with_run_base_dir(runs.path()),
+      )
+      .await
+      .expect("runs");
+
+    let FlowValue::Json(serde_json::Value::String(ed_raw)) =
+      &state["editorial_yaml_text"].as_ref().expect("editorial")["output"]
+    else {
+      panic!("editorial_yaml_text output must be string");
+    };
+    let ed: serde_yaml::Value = serde_yaml::from_str(ed_raw).expect("valid editorial.yaml");
+    assert_eq!(ed["audio"]["podcast_slug"], "paper-2612-34628");
+    assert_eq!(ed["audio"]["duration"], "04:24");
+    assert_eq!(ed["audio"]["produced_by"], "Yanshi");
+    assert!(
+      ed["audio"].get("file").is_none(),
+      "zero-redundancy contract must use podcast_slug rather than file"
+    );
+
+    let FlowValue::Json(serde_json::Value::String(ep_raw)) =
+      &state["episode_yaml_text"].as_ref().expect("episode")["output"]
+    else {
+      panic!("episode_yaml_text output must be string");
+    };
+    let ep: serde_yaml::Value = serde_yaml::from_str(ep_raw).expect("valid episode.yaml");
+    assert_eq!(ep["id"], 4);
+    assert_eq!(ep["duration"], "04:24");
+    assert_eq!(ep["date"], "2026-12-26");
+    assert_eq!(ep["audio_url"], "audio.mp3");
+    assert_eq!(ep["category"], "论文精读");
+    assert_eq!(ep["tags"][0], "多智能体");
+    assert_eq!(ep["tags"][1], "Agent");
+    assert_eq!(ep["link_url"], "/papers/2612.34628");
   }
 
   /// End-to-end offline execution driving a real stdio JSON-RPC 2.0 mock
@@ -232,8 +318,10 @@ for raw in sys.stdin:
       "diagram_caption_en": "The thin harness runs 8 primitives while peers curate a mutable board and append search hits to preserve KV cache.",
       "audio_title_zh": "SMAT 深度对话：废除编排器的全员等权智能体团队",
       "audio_title_en": "SMAT Audio Deep Dive: Equal-Peer Self-Managing Agent Teams",
+      "podcast_tags": ["多智能体", "Agent"],
       "figure_visual_notes": "Figure 1 compares orchestrator-led hub-and-spoke against equal-peer SMAT over a shared board.",
       "arch_topology_brief": "4 layers: Task/Harness -> Equal-Peer Cluster -> 8 Primitives + Shared Board -> Empirical Outcomes.",
+      "concrete_analogy": "An equal-peer special-ops engineering squad sharing one mutable whiteboard with append-only personal notebooks.",
       "engineering_tricks": ["Mutable board edits paired with append-only private context keep KV Cache prefix intact."],
       "key_benchmarks": [
         {
@@ -243,7 +331,8 @@ for raw in sys.stdin:
           "source_locator": "Table 1"
         }
       ],
-      "sober_critique": ["Relies on strong frontier models for autonomous team coordination."]
+      "sober_critique": ["Relies on strong frontier models for autonomous team coordination."],
+      "closing_question": "For your next long-horizon engineering workflow, would you hand team orchestration directly to peer models?"
     });
 
     let draft_v1 = json!({
@@ -298,9 +387,13 @@ for raw in sys.stdin:
       .await
       .expect("runs");
 
-    // Podcast branch skipped cleanly when include_podcast == false.
+    // Podcast branch (including `episode_yaml`) skipped cleanly when include_podcast == false.
     assert!(matches!(
       state["episode"],
+      Err(yanshi_core::error::YanshiError::NodeSkipped)
+    ));
+    assert!(matches!(
+      state["episode_yaml"],
       Err(yanshi_core::error::YanshiError::NodeSkipped)
     ));
 

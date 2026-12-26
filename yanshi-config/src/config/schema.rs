@@ -675,6 +675,8 @@ fn specs_for_node_type(node_type: &str) -> Option<Vec<ParamSpec>> {
       ParamSpec::optional("target_lufs", ParamType::Number),
       ParamSpec::optional("pause_ms", ParamType::Integer),
       ParamSpec::optional("fade_ms", ParamType::Integer),
+      ParamSpec::optional("bitrate", ParamType::String),
+      ParamSpec::optional("channels", ParamType::Integer),
     ]),
     "render_mindmap" => Some(vec![
       ParamSpec::required_input("tree", ParamType::Any),
@@ -1219,6 +1221,8 @@ nodes:
       pause_ms: 450
       fade_ms: 20
       target_lufs: -16
+      bitrate: "96k"
+      channels: 1
 "#,
     );
     let report = validate_flow_definition_with_options(

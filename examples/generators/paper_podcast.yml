@@ -69,6 +69,12 @@ inputs:
   target_lufs:
     description: "响度标准化目标（播客平台标准为 -16 LUFS，广播标准为 -23 LUFS）"
     default: -16
+  bitrate:
+    description: "播客 MP3 输出码率（人声播客推荐 96k，约 3 MB/5 分钟；音乐/高保真可用 192k）"
+    default: "96k"
+  channels:
+    description: "播客声道数（1=单声道人声播客体积减半无听感损失，2=立体声）"
+    default: 1
 
 nodes:
   - id: options
@@ -433,7 +439,7 @@ nodes:
       template: |
         {"paths": [{% for r in voiced %}{{ r.say.Ok.say_output.path | json_encode() }}{% if not loop.last %},{% endif %}{% endfor %}]}
 
-  # Workflow inputs `pause_ms`, `fade_ms`, `target_lufs` reach `render_audio` directly.
+  # Workflow inputs `pause_ms`, `fade_ms`, `target_lufs`, `bitrate`, `channels` reach `render_audio` directly.
   - id: episode
     type: render_audio
     dependencies: ["clips"]
@@ -450,6 +456,8 @@ nodes:
       final_script: "{{ nodes.polished_script.outputs.output }}"
       mp3: "{{ nodes.episode.outputs.episode_output }}"
       lufs: "{{ nodes.episode.outputs.episode_lufs }}"
+      duration: "{{ nodes.episode.outputs.episode_duration }}"
+      duration_seconds: "{{ nodes.episode.outputs.episode_seconds }}"
     parameters:
       output_format: json
       template: |
@@ -459,6 +467,8 @@ nodes:
           "content": {
             "paper_label": {{ plan.paper_label | json_encode() }},
             "loudness_lufs": {{ lufs | json_encode() }},
+            "duration": {{ duration | json_encode() }},
+            "duration_seconds": {{ duration_seconds | json_encode() }},
             "tts_model": {{ tts_model | json_encode() }},
             "voices": {"Host": {{ host_voice | json_encode() }}, "Guest": {{ guest_voice | json_encode() }}},
             "outline": {{ plan | json_encode() }},

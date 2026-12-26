@@ -555,6 +555,11 @@ _New entries go here. Will roll into the next tag (likely
 
 ### Added
 
+- **Gemini native multi-speaker TTS (`multiSpeakerVoiceConfig` & 3.8+ `speechMetadata`), native PDF `document_source`, `render_audio` mastering upgrades, and `paper_podcast` / `paper_showcase` Studio generators (AK1–AK3).**
+  - `yanshi-llm`: Extended `TtsRequest` with optional `speakers: Vec<SpeakerVoice>` and implemented Gemini native multi-speaker synthesis in `GoogleMediaProvider::synthesize` (supporting both Gemini 2.5 `multiSpeakerVoiceConfig` and Gemini 3.8+ per-turn `speechMetadata` speaker parts, registering `gemini-3.8-flash-tts` / `gemini-3.8-flash-lite-tts`), added Gemini 3.x / 4 `thinkingLevel` guards for structured JSON output, and added native PDF `inline_data`/`file_data` document attachment support across Gemini chat models.
+  - `yanshi-nodes` / `yanshi-nodes-ai` / `yanshi-config`: Upgraded `render_audio` with optional inter-clip `pause_ms`, boundary `fade_ms`, `bitrate` (`32k..=320k`, default `192k`), `channels` (`1` mono / `2` stereo), and `<id>_seconds` / `<id>_duration` (`MM:SS`) outputs alongside EBU R128 loudness normalization; added optional `document_source` (with arXiv `/abs/`→`/pdf/` normalization + SSRF/path confinement) to `LlmNode`, `yaml`/`txt` formats to `render_markdown`, and dynamic `server_command` `input_mapping` to `mcp` nodes.
+  - `examples/generators/`: Added `paper_podcast.yml` (V3.2 Co-Host Duo 3-stage outline → dialogue → ruthless editor/TTS sanitizer → whole-act multi-speaker TTS → `96k` mono `-16 LUFS` MP3) and `paper_showcase.yml` (multimodal PDF analysis → deterministic `specdraw mcp` 1–2 round self-healing to `0 error / 0 warn` → dual-theme SVGs, `.specdraw.yaml`, zero-redundancy `editorial.yaml` + `episode.yaml`, and optional parallel co-host podcast MP3), with full offline + MCP self-healing + `ffmpeg` E2E tests.
+
 - **Phase 4B legacy React/Vite UI retirement, standalone `yanshi-desktop/` crate relocation & Dioxus Playwright E2E suite.**
   Permanently retired the legacy React/Vite/Node frontend (`yanshi-ui/`),
   relocated the Tauri v2 desktop shell from `yanshi-ui/src-tauri/` to top-level

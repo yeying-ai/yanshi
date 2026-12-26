@@ -58,17 +58,17 @@ yanshi workflow validate path/to/workflow.yml --strict
 | `markmap` | - | - | `markdown`, `save_to_file` |
 | `text_to_image` | - | `model`, `prompt` | `negative_prompt`, `size`, `output_format` |
 | `text_to_video` | - | `model`, `prompt` | `image`, `aspect_ratio`, `resolution`, `duration_seconds`, `output_format` |
-| `tts` | - | `model`, `voice`, `input_template` | `instructions`, `speed`, `response_format`, `output_format` |
+| `tts` | - | `model`, `input_template`（`voice` 与 `speakers` 至少提供其一） | `voice`, `speakers`, `instructions`, `speed`, `response_format`, `output_format` |
 | `illustration` | - | - | `model`, `prompt_model`, `concept`, `prompt`, `context`, `deck`, `items`, `arch_image`, `arch_title`, `arch_caption`, `style_preset`, `style`, `theme`（亦支持 `input_mapping.palette` 别名避免覆盖工作流级 `theme`）, `size`, `refine_prompt`, `max_images`, `max_concurrent`, `enabled`, `graceful_fallback`, `output_format` |
 | `figure` | - | `language`（`svg` / `d2` / `tikz` / `typst` / `python`） | `model`, `description`, `source`, `max_attempts`, `png`, `png_width`, `d2_theme`, `domain`（`circuit` / `chemistry` / `block`）, `spec` |
 | `render_slides` | - | `deck` | `width`, `progressive`, `section_cards`, `pip_safe_zone`, `takeaway_only_bar`, `export_pptx`（纯 Rust 原生 OOXML `.pptx`）, `export_pdf`（经沙箱 `typst` 直出 `16:9` 宽屏 PDF） |
 | `render_video` | - | `scenes` | `width`, `height`, `burn_subtitles`, `transition`, `step_pause_ms`, `slide_pause_ms`, `pip_video`, `pip_image`, `pip_position`, `pip_scale` |
-| `render_audio` | - | `clips` | `format`, `target_lufs` |
+| `render_audio` | - | `clips` | `format`, `target_lufs`, `pause_ms`, `fade_ms`, `bitrate`, `channels` |
 | `render_mindmap` | - | `tree` | `format` |
 | `render_study` | `kind`（`flashcards` / `quiz`） | `items` | `title` |
 | `render_table` | - | `rows` | `format`（`csv` / `xlsx`）, `columns` |
 | `render_svg` | - | `svg` | `width`, `format`（`png` / `svg`） |
-| `render_markdown` | - | `markdown` | `title`, `format`（`html` / `md`） |
+| `render_markdown` | - | `markdown` | `title`, `format`（`html` / `md` / `yaml` / `txt`） |
 | `render_document` | `format`（`docx` / `pptx` / `html` / `epub` / `pdf`） | `markdown` | `title`, `toc`, `theme` |
 | `map` | `template` | - | `parallel` |
 | `while` | `condition`, `max_iterations`, `do` | - | `continue_on_error`, `fail_on_exhausted` |
