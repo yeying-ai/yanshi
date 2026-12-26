@@ -435,6 +435,18 @@ pub fn create_graph_node(node_def: &NodeDefinitionV2) -> Result<GraphNode> {
       if let Some(speed) = params.get("speed").and_then(|v| v.as_f64()) {
         node = node.with_speed(speed as f32);
       }
+      if let Some(raw_speakers) = params.get("speakers") {
+        let speakers: Vec<yanshi_llm::SpeakerVoice> = serde_yaml::from_value(raw_speakers.clone())
+          .with_context(|| {
+            format!(
+              "tts node '{}': 'speakers' must be a sequence of {{speaker, voice}} objects",
+              node_def.id
+            )
+          })?;
+        if !speakers.is_empty() {
+          node = node.with_speakers(speakers);
+        }
+      }
       let fmt = get_string_param_optional(params, "response_format");
       if !fmt.is_empty() {
         let parsed = match fmt.to_ascii_lowercase().as_str() {
@@ -519,18 +531,21 @@ pub fn create_graph_node(node_def: &NodeDefinitionV2) -> Result<GraphNode> {
     }
     #[cfg(feature = "mcp")]
     "mcp" => {
-      // Extract server_command (required)
-      let server_command = node_def
-        .parameters
-        .get("server_command")
-        .and_then(|v| match v {
-          serde_yaml::Value::Sequence(seq) => seq
-            .iter()
-            .map(|s| s.as_str().map(|s| s.to_string()))
-            .collect(),
-          _ => None,
-        })
-        .context("MCP node requires 'server_command' as an array of strings")?;
+      // Extract server_command (optional in static YAML when supplied dynamically
+      // via `input_mapping` or workflow `inputs`; MCPNode reads from inputs if empty).
+      let server_command = match node_def.parameters.get("server_command") {
+        Some(serde_yaml::Value::Sequence(seq)) => seq
+          .iter()
+          .map(|s| s.as_str().map(str::to_string))
+          .collect::<Option<Vec<String>>>()
+          .context("MCP node 'server_command' must be an array of strings")?,
+        Some(_) => {
+          return Err(anyhow!(
+            "MCP node 'server_command' must be an array of strings"
+          ));
+        }
+        None => Vec::new(),
+      };
 
       // Extract tool_name (required)
       let tool_name = get_string_param_optional(&node_def.parameters, "tool_name");

@@ -266,7 +266,7 @@ fn reach_of(node_type: &str, key: &str) -> Option<Reach> {
     {
       None
     }
-    "audio_source" | "image_source" | "source_image" | "reference_image" => {
+    "audio_source" | "image_source" | "source_image" | "reference_image" | "document_source" => {
       Some(Reach::MediaSource)
     }
     "source" if matches!(node_type, "pdf_extract" | "video_ingest" | "repo_snapshot") => {
@@ -762,6 +762,7 @@ mod tests {
       ("image_edit", "image_source"),
       ("image_to_image", "source_image"),
       ("text_to_video", "image"),
+      ("llm", "document_source"),
     ] {
       let host_escape = workflow(&format!(
         "name: w\nnodes:\n  - id: m\n    type: {kind}\n    parameters:\n      {field}: /etc/hosts\n"
@@ -894,12 +895,18 @@ mod tests {
       "repo_architecture.yml",
       "backend_project_planner.yml",
       "paper_reader.yml",
+      "paper_podcast.yml",
       "video_summarizer.yml",
       "episodic_drama_studio.yml",
       "debate_podcast_show.yml",
       "worldbuilding_bible.yml",
     ];
+    let host_mcp_generators = ["paper_showcase.yml"];
     let policy = GatewayPolicy::default();
+    let mcp_policy = GatewayPolicy {
+      host_node_types: ["mcp"].into_iter().map(str::to_string).collect(),
+      ..GatewayPolicy::default()
+    };
     let mut count = 0usize;
 
     for entry in std::fs::read_dir(&generators_dir).expect("read examples/generators") {
@@ -915,6 +922,19 @@ mod tests {
       let yaml = std::fs::read_to_string(&path).expect("read generator yaml");
       let def: FlowDefinitionV2 = serde_yaml::from_str(&yaml)
         .unwrap_or_else(|e| panic!("{file_name} failed YAML parse: {e}"));
+      if host_mcp_generators.contains(&file_name) {
+        let err = policy
+          .check_workflow(&def)
+          .expect_err("MCP-backed generator must be rejected under default gateway policy");
+        assert!(
+          err.contains(HOST_NODE_TYPES_ENV),
+          "{file_name} unexpected rejection: {err}"
+        );
+        mcp_policy
+          .check_workflow(&def)
+          .unwrap_or_else(|e| panic!("{file_name} rejected even with mcp enabled: {e}"));
+        continue;
+      }
       let report = yanshi_config::config::schema::validate_flow_definition(&def);
       assert!(
         report.issues.is_empty(),

@@ -47,7 +47,7 @@ models:
   gemini-1.5-flash:
     vendor: google
     type: chat
-    accepts: [text, image, video]
+    accepts: [text, image, video, document]
     model_id: models/gemini-1.5-flash
     base_url: null
     temperature: 0.7
@@ -63,7 +63,7 @@ models:
   gemini-1.5-flash-002:
     vendor: google
     type: chat
-    accepts: [text, image, video]
+    accepts: [text, image, video, document]
     model_id: models/gemini-1.5-flash-002
     base_url: null
     temperature: 0.7
@@ -79,7 +79,7 @@ models:
   gemini-1.5-flash-8b:
     vendor: google
     type: chat
-    accepts: [text, image, video]
+    accepts: [text, image, video, document]
     model_id: models/gemini-1.5-flash-8b
     base_url: null
     temperature: 0.7
@@ -95,7 +95,7 @@ models:
   gemini-1.5-flash-8b-001:
     vendor: google
     type: chat
-    accepts: [text, image, video]
+    accepts: [text, image, video, document]
     model_id: models/gemini-1.5-flash-8b-001
     base_url: null
     temperature: 0.7
@@ -111,7 +111,7 @@ models:
   gemini-1.5-flash-8b-latest:
     vendor: google
     type: chat
-    accepts: [text, image, video]
+    accepts: [text, image, video, document]
     model_id: models/gemini-1.5-flash-8b-latest
     base_url: null
     temperature: 0.7
@@ -127,7 +127,7 @@ models:
   gemini-1.5-flash-latest:
     vendor: google
     type: chat
-    accepts: [text, image, video]
+    accepts: [text, image, video, document]
     model_id: models/gemini-1.5-flash-latest
     base_url: null
     temperature: 0.7
@@ -143,7 +143,7 @@ models:
   gemini-1.5-pro:
     vendor: google
     type: chat
-    accepts: [text, image, video]
+    accepts: [text, image, video, document]
     model_id: models/gemini-1.5-pro
     base_url: null
     temperature: 0.7
@@ -159,7 +159,7 @@ models:
   gemini-1.5-pro-002:
     vendor: google
     type: chat
-    accepts: [text, image, video]
+    accepts: [text, image, video, document]
     model_id: models/gemini-1.5-pro-002
     base_url: null
     temperature: 0.7
@@ -175,7 +175,7 @@ models:
   gemini-1.5-pro-latest:
     vendor: google
     type: chat
-    accepts: [text, image, video]
+    accepts: [text, image, video, document]
     model_id: models/gemini-1.5-pro-latest
     base_url: null
     temperature: 0.7
@@ -191,7 +191,7 @@ models:
   gemini-2.0-flash:
     vendor: google
     type: chat
-    accepts: [text, image, video]
+    accepts: [text, image, video, document]
     model_id: models/gemini-2.0-flash
     base_url: null
     temperature: 0.7
@@ -207,7 +207,7 @@ models:
   gemini-2.0-flash-001:
     vendor: google
     type: chat
-    accepts: [text, image, video]
+    accepts: [text, image, video, document]
     model_id: models/gemini-2.0-flash-001
     base_url: null
     temperature: 0.7
@@ -223,7 +223,7 @@ models:
   gemini-2.0-flash-exp:
     vendor: google
     type: chat
-    accepts: [text, image, video]
+    accepts: [text, image, video, document]
     model_id: models/gemini-2.0-flash-exp
     base_url: null
     temperature: 0.7
@@ -239,7 +239,7 @@ models:
   gemini-2.0-flash-exp-image-generation:
     vendor: google
     type: chat
-    accepts: [text, image, video]
+    accepts: [text, image, video, document]
     model_id: models/gemini-2.0-flash-exp-image-generation
     base_url: null
     temperature: 0.7
@@ -261,7 +261,7 @@ models:
   gemini-2.0-flash-lite:
     vendor: google
     type: chat
-    accepts: [text, image, video]
+    accepts: [text, image, video, document]
     model_id: models/gemini-2.0-flash-lite
     base_url: null
     temperature: 0.7
@@ -277,7 +277,7 @@ models:
   gemini-2.0-flash-lite-001:
     vendor: google
     type: chat
-    accepts: [text, image, video]
+    accepts: [text, image, video, document]
     model_id: models/gemini-2.0-flash-lite-001
     base_url: null
     temperature: 0.7
@@ -293,7 +293,7 @@ models:
   gemini-2.0-flash-lite-preview:
     vendor: google
     type: chat
-    accepts: [text, image, video]
+    accepts: [text, image, video, document]
     model_id: models/gemini-2.0-flash-lite-preview
     base_url: null
     temperature: 0.7
@@ -309,7 +309,7 @@ models:
   gemini-2.0-flash-lite-preview-02-05:
     vendor: google
     type: chat
-    accepts: [text, image, video]
+    accepts: [text, image, video, document]
     model_id: models/gemini-2.0-flash-lite-preview-02-05
     base_url: null
     temperature: 0.7
@@ -325,7 +325,7 @@ models:
   gemini-2.0-flash-live-001:
     vendor: google
     type: chat
-    accepts: [text, image, video]
+    accepts: [text, image, video, document]
     model_id: models/gemini-2.0-flash-live-001
     base_url: null
     temperature: 0.7
@@ -341,7 +341,7 @@ models:
   gemini-2.0-flash-preview-image-generation:
     vendor: google
     type: chat
-    accepts: [text, image, video]
+    accepts: [text, image, video, document]
     model_id: models/gemini-2.0-flash-preview-image-generation
     base_url: null
     temperature: 0.7
@@ -359,7 +359,7 @@ models:
   gemini-2.0-flash-thinking-exp:
     vendor: google
     type: chat
-    accepts: [text, image, video]
+    accepts: [text, image, video, document]
     model_id: models/gemini-2.0-flash-thinking-exp
     base_url: null
     temperature: 0.7
@@ -377,7 +377,7 @@ models:
   gemini-2.0-flash-thinking-exp-01-21:
     vendor: google
     type: chat
-    accepts: [text, image, video]
+    accepts: [text, image, video, document]
     model_id: models/gemini-2.0-flash-thinking-exp-01-21
     base_url: null
     temperature: 0.7
@@ -395,7 +395,7 @@ models:
   gemini-2.0-flash-thinking-exp-1219:
     vendor: google
     type: chat
-    accepts: [text, image, video]
+    accepts: [text, image, video, document]
     model_id: models/gemini-2.0-flash-thinking-exp-1219
     base_url: null
     temperature: 0.7
@@ -413,7 +413,7 @@ models:
   gemini-2.0-pro-exp:
     vendor: google
     type: chat
-    accepts: [text, image, video]
+    accepts: [text, image, video, document]
     model_id: models/gemini-2.0-pro-exp
     base_url: null
     temperature: 0.7
@@ -429,7 +429,7 @@ models:
   gemini-2.0-pro-exp-02-05:
     vendor: google
     type: chat
-    accepts: [text, image, video]
+    accepts: [text, image, video, document]
     model_id: models/gemini-2.0-pro-exp-02-05
     base_url: null
     temperature: 0.7
@@ -445,7 +445,7 @@ models:
   gemini-2.5-flash:
     vendor: google
     type: chat
-    accepts: [text, image, video]
+    accepts: [text, image, video, document]
     model_id: models/gemini-2.5-flash
     base_url: null
     temperature: 0.7
@@ -463,7 +463,7 @@ models:
   gemini-2.5-flash-exp-native-audio-thinking-dialog:
     vendor: google
     type: chat
-    accepts: [text, image, video]
+    accepts: [text, image, video, document]
     model_id: models/gemini-2.5-flash-exp-native-audio-thinking-dialog
     base_url: null
     temperature: 0.7
@@ -481,7 +481,7 @@ models:
   gemini-2.5-flash-lite:
     vendor: google
     type: chat
-    accepts: [text, image, video]
+    accepts: [text, image, video, document]
     model_id: models/gemini-2.5-flash-lite
     base_url: null
     temperature: 0.7
@@ -499,7 +499,7 @@ models:
   gemini-2.5-flash-lite-preview-06-17:
     vendor: google
     type: chat
-    accepts: [text, image, video]
+    accepts: [text, image, video, document]
     model_id: models/gemini-2.5-flash-lite-preview-06-17
     base_url: null
     temperature: 0.7
@@ -517,7 +517,7 @@ models:
   gemini-2.5-flash-live-preview:
     vendor: google
     type: chat
-    accepts: [text, image, video]
+    accepts: [text, image, video, document]
     model_id: models/gemini-2.5-flash-live-preview
     base_url: null
     temperature: 0.7
@@ -533,7 +533,7 @@ models:
   gemini-2.5-flash-preview-05-20:
     vendor: google
     type: chat
-    accepts: [text, image, video]
+    accepts: [text, image, video, document]
     model_id: models/gemini-2.5-flash-preview-05-20
     base_url: null
     temperature: 0.7
@@ -551,7 +551,7 @@ models:
   gemini-2.5-flash-preview-native-audio-dialog:
     vendor: google
     type: chat
-    accepts: [text, image, video]
+    accepts: [text, image, video, document]
     model_id: models/gemini-2.5-flash-preview-native-audio-dialog
     base_url: null
     temperature: 0.7
@@ -582,10 +582,26 @@ models:
     supports_tools: false
     supports_multimodal: true
     response_format: null
+  gemini-2.5-flash-tts:
+    vendor: google
+    type: tts
+    accepts: [text]
+    model_id: models/gemini-2.5-flash-tts
+    base_url: null
+    temperature: 0.7
+    top_p: null
+    max_tokens: 8192
+    frequency_penalty: null
+    stop: null
+    n: null
+    supports_streaming: true
+    supports_tools: false
+    supports_multimodal: true
+    response_format: null
   gemini-2.5-pro:
     vendor: google
     type: chat
-    accepts: [text, image, video]
+    accepts: [text, image, video, document]
     model_id: models/gemini-2.5-pro
     base_url: null
     temperature: 0.7
@@ -603,7 +619,7 @@ models:
   gemini-2.5-pro-preview-03-25:
     vendor: google
     type: chat
-    accepts: [text, image, video]
+    accepts: [text, image, video, document]
     model_id: models/gemini-2.5-pro-preview-03-25
     base_url: null
     temperature: 0.7
@@ -621,7 +637,7 @@ models:
   gemini-2.5-pro-preview-05-06:
     vendor: google
     type: chat
-    accepts: [text, image, video]
+    accepts: [text, image, video, document]
     model_id: models/gemini-2.5-pro-preview-05-06
     base_url: null
     temperature: 0.7
@@ -639,7 +655,7 @@ models:
   gemini-2.5-pro-preview-06-05:
     vendor: google
     type: chat
-    accepts: [text, image, video]
+    accepts: [text, image, video, document]
     model_id: models/gemini-2.5-pro-preview-06-05
     base_url: null
     temperature: 0.7
@@ -659,6 +675,22 @@ models:
     type: tts
     accepts: [text]
     model_id: models/gemini-2.5-pro-preview-tts
+    base_url: null
+    temperature: 0.7
+    top_p: null
+    max_tokens: 8192
+    frequency_penalty: null
+    stop: null
+    n: null
+    supports_streaming: true
+    supports_tools: false
+    supports_multimodal: true
+    response_format: null
+  gemini-2.5-pro-tts:
+    vendor: google
+    type: tts
+    accepts: [text]
+    model_id: models/gemini-2.5-pro-tts
     base_url: null
     temperature: 0.7
     top_p: null
@@ -705,7 +737,7 @@ models:
   gemini-3.1-pro-preview:
     vendor: google
     type: chat
-    accepts: [text, image, video]
+    accepts: [text, image, video, document]
     model_id: models/gemini-3.1-pro-preview
     base_url: null
     temperature: 0.7
@@ -723,7 +755,7 @@ models:
   gemini-3.5-flash:
     vendor: google
     type: chat
-    accepts: [text, image, video]
+    accepts: [text, image, video, document]
     model_id: models/gemini-3.5-flash
     base_url: null
     temperature: 0.7
@@ -741,7 +773,7 @@ models:
   gemini-3.6-flash:
     vendor: google
     type: chat
-    accepts: [text, image, video]
+    accepts: [text, image, video, document]
     model_id: models/gemini-3.6-flash
     base_url: null
     temperature: 0.7
@@ -755,6 +787,56 @@ models:
     supports_multimodal: true
     supports_thinking: true
     thinking_kind: thinking_config_budget
+    response_format: null
+  gemini-3.8-flash:
+    vendor: google
+    type: chat
+    accepts: [text, image, video, document]
+    model_id: models/gemini-3.8-flash
+    base_url: null
+    temperature: 0.7
+    top_p: null
+    max_tokens: 16384
+    frequency_penalty: null
+    stop: null
+    n: null
+    supports_streaming: true
+    supports_tools: true
+    supports_multimodal: true
+    supports_thinking: true
+    thinking_kind: thinking_config_budget
+    response_format: null
+  gemini-3.8-flash-lite-tts:
+    vendor: google
+    type: tts
+    accepts: [text]
+    model_id: models/gemini-3.8-flash-lite-tts
+    base_url: null
+    temperature: 0.7
+    top_p: null
+    max_tokens: 8192
+    frequency_penalty: null
+    stop: null
+    n: null
+    supports_streaming: false
+    supports_tools: false
+    supports_multimodal: false
+    response_format: null
+  gemini-3.8-flash-tts:
+    vendor: google
+    type: tts
+    accepts: [text]
+    model_id: models/gemini-3.8-flash-tts
+    base_url: null
+    temperature: 0.7
+    top_p: null
+    max_tokens: 8192
+    frequency_penalty: null
+    stop: null
+    n: null
+    supports_streaming: false
+    supports_tools: false
+    supports_multimodal: false
     response_format: null
   gemini-embedding-001:
     vendor: google
@@ -804,7 +886,7 @@ models:
   gemini-exp-1206:
     vendor: google
     type: chat
-    accepts: [text, image, video]
+    accepts: [text, image, video, document]
     model_id: models/gemini-exp-1206
     base_url: null
     temperature: 0.7
@@ -820,7 +902,7 @@ models:
   gemini-live-2.5-flash-preview:
     vendor: google
     type: chat
-    accepts: [text, image, video]
+    accepts: [text, image, video, document]
     model_id: models/gemini-live-2.5-flash-preview
     base_url: null
     temperature: 0.7
@@ -1113,7 +1195,7 @@ models:
   gemini-4-hydrogen:
     vendor: google
     type: chat
-    accepts: [text, image, video]
+    accepts: [text, image, video, document]
     model_id: gemini-4-hydrogen
     base_url: null
     temperature: 0.7
@@ -1125,11 +1207,13 @@ models:
     supports_streaming: true
     supports_tools: true
     supports_multimodal: true
+    supports_thinking: true
+    thinking_kind: adaptive
     response_format: null
   gemini-3.5-flash-lite:
     vendor: google
     type: chat
-    accepts: [text, image, video]
+    accepts: [text, image, video, document]
     model_id: gemini-3.5-flash-lite
     base_url: null
     temperature: 0.7

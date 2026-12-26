@@ -2091,6 +2091,7 @@ models:
     volume: None,
     sample_rate: None,
     instructions: None,
+    speakers: Vec::new(),
   };
   let response = tokio::time::timeout(Duration::from_secs(30), provider.synthesize(request))
     .await
@@ -2217,6 +2218,7 @@ models:
     volume: None,
     sample_rate: None,
     instructions: None,
+    speakers: Vec::new(),
   };
   let response = tokio::time::timeout(Duration::from_secs(30), provider.synthesize(request))
     .await
@@ -2343,6 +2345,7 @@ models:
     volume: None,
     sample_rate: None,
     instructions: None,
+    speakers: Vec::new(),
   };
   let response = tokio::time::timeout(Duration::from_secs(30), provider.synthesize(request))
     .await
@@ -2464,6 +2467,7 @@ models:
     volume: None,
     sample_rate: None,
     instructions: None,
+    speakers: Vec::new(),
   };
   let response = tokio::time::timeout(Duration::from_secs(30), provider.synthesize(request))
     .await

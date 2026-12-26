@@ -267,6 +267,7 @@ mod tests {
         volume: None,
         sample_rate: None,
         instructions: None,
+        speakers: Vec::new(),
       })
       .await
       .expect("mock never fails");
@@ -280,6 +281,7 @@ mod tests {
         volume: None,
         sample_rate: None,
         instructions: None,
+        speakers: Vec::new(),
       })
       .await
       .expect("mock never fails");

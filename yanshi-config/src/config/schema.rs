@@ -295,6 +295,53 @@ fn validate_node_schema(
     }
   }
 
+  if node.node_type == "tts" {
+    let has_input = |key: &str| {
+      node.parameters.contains_key(key)
+        || node.input_mapping.contains_key(key)
+        || declared_inputs.contains(key)
+    };
+    if !has_input("voice") && !has_input("speakers") {
+      report.issues.push(format!(
+        "{}.{} requires 'voice' or 'speakers' as a parameter or input_mapping",
+        path, node.id
+      ));
+    }
+    if let Some(speakers_val) = node.parameters.get("speakers")
+      && let Some(entries) = speakers_val.as_sequence()
+    {
+      if entries.is_empty() && !has_input("voice") {
+        report.issues.push(format!(
+          "{}.{}.parameters.speakers must not be empty when 'voice' is omitted",
+          path, node.id
+        ));
+      }
+      for (idx, entry) in entries.iter().enumerate() {
+        let Some(map) = entry.as_mapping() else {
+          report.issues.push(format!(
+            "{}.{}.parameters.speakers[{}] must be an object with 'speaker' and 'voice'",
+            path, node.id, idx
+          ));
+          continue;
+        };
+        let speaker_ok = map
+          .get(serde_yaml::Value::String("speaker".to_string()))
+          .and_then(|v| v.as_str())
+          .is_some_and(|s| !s.trim().is_empty());
+        let voice_ok = map
+          .get(serde_yaml::Value::String("voice".to_string()))
+          .and_then(|v| v.as_str())
+          .is_some_and(|s| !s.trim().is_empty());
+        if !speaker_ok || !voice_ok {
+          report.issues.push(format!(
+            "{}.{}.parameters.speakers[{}] must have non-empty string 'speaker' and 'voice'",
+            path, node.id, idx
+          ));
+        }
+      }
+    }
+  }
+
   if node.node_type == "multi_agent"
     && node.parameters.contains_key("mode")
     && let Err(err) = crate::executor::multi_agent::validate_params(&node.parameters)
@@ -461,6 +508,7 @@ fn specs_for_node_type(node_type: &str) -> Option<Vec<ParamSpec>> {
       ParamSpec::optional("temperature", ParamType::Number),
       ParamSpec::optional("max_tokens", ParamType::Integer),
       ParamSpec::optional("json_schema", ParamType::Any),
+      ParamSpec::optional("document_source", ParamType::Any),
     ]),
     "skill_agent" => Some(vec![
       ParamSpec::required_input("skill", ParamType::String),
@@ -625,6 +673,10 @@ fn specs_for_node_type(node_type: &str) -> Option<Vec<ParamSpec>> {
       ParamSpec::required_input("clips", ParamType::Any),
       ParamSpec::optional("format", ParamType::String),
       ParamSpec::optional("target_lufs", ParamType::Number),
+      ParamSpec::optional("pause_ms", ParamType::Integer),
+      ParamSpec::optional("fade_ms", ParamType::Integer),
+      ParamSpec::optional("bitrate", ParamType::String),
+      ParamSpec::optional("channels", ParamType::Integer),
     ]),
     "render_mindmap" => Some(vec![
       ParamSpec::required_input("tree", ParamType::Any),
@@ -703,10 +755,12 @@ fn specs_for_node_type(node_type: &str) -> Option<Vec<ParamSpec>> {
       ParamSpec::optional("theme", ParamType::String),
     ]),
     "tts" => Some(vec![
-      // Y4.3: all three may come from `input_mapping` (one node voicing
-      // every line of a script inside a Map).
+      // Y4.3: all inputs may come from `input_mapping` (one node voicing
+      // every line or multi-speaker act inside a Map). Either `voice` or
+      // `speakers` must be supplied (checked in `validate_node_schema`).
       ParamSpec::required_input("model", ParamType::String),
-      ParamSpec::required_input("voice", ParamType::String),
+      ParamSpec::optional("voice", ParamType::String),
+      ParamSpec::optional("speakers", ParamType::Sequence),
       ParamSpec::required_input("input_template", ParamType::String),
       ParamSpec::optional("instructions", ParamType::String),
       ParamSpec::optional("speed", ParamType::Number),
@@ -748,7 +802,7 @@ fn specs_for_node_type(node_type: &str) -> Option<Vec<ParamSpec>> {
       ParamSpec::optional("input_list", ParamType::Sequence),
     ]),
     "mcp" if cfg!(feature = "mcp") => Some(vec![
-      ParamSpec::required("server_command", ParamType::SequenceOfStrings),
+      ParamSpec::required_input("server_command", ParamType::SequenceOfStrings),
       ParamSpec::required("tool_name", ParamType::String),
       ParamSpec::optional("tool_params", ParamType::Object),
       ParamSpec::optional("timeout_ms", ParamType::Integer),
@@ -1138,6 +1192,67 @@ nodes:
         .issues
         .iter()
         .any(|issue| issue.contains("unknown function 'lenn'"))
+    );
+  }
+
+  #[test]
+  fn tts_accepts_multi_speaker_config_and_render_audio_accepts_pause_and_fade() {
+    let valid = parse_workflow(
+      r#"
+name: Multi-Speaker Podcast
+nodes:
+  - id: speak
+    type: tts
+    parameters:
+      model: gemini-2.5-flash-tts
+      input_template: "Host: Hi\nGuest: Hello"
+      speakers:
+        - speaker: Host
+          voice: Charon
+        - speaker: Guest
+          voice: Kore
+  - id: mix
+    type: render_audio
+    dependencies: [speak]
+    input_mapping:
+      clips: "{{ nodes.speak.outputs.speak_output }}"
+    parameters:
+      format: mp3
+      pause_ms: 450
+      fade_ms: 20
+      target_lufs: -16
+      bitrate: "96k"
+      channels: 1
+"#,
+    );
+    let report = validate_flow_definition_with_options(
+      &valid,
+      WorkflowValidationOptions {
+        unknown_parameters: UnknownParameterMode::Error,
+      },
+    );
+    assert_eq!(report.issues, Vec::<String>::new());
+    assert_eq!(report.warnings, Vec::<String>::new());
+
+    let missing_voice_and_speakers = parse_workflow(
+      r#"
+name: Missing Voice
+nodes:
+  - id: speak
+    type: tts
+    parameters:
+      model: gemini-2.5-flash-tts
+      input_template: "Hello"
+"#,
+    );
+    let bad_report = validate_flow_definition(&missing_voice_and_speakers);
+    assert!(
+      bad_report
+        .issues
+        .iter()
+        .any(|issue| issue.contains("requires 'voice' or 'speakers'")),
+      "expected missing voice/speakers issue, got {:?}",
+      bad_report.issues
     );
   }
 }

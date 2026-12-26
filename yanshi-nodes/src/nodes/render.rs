@@ -421,10 +421,12 @@ impl AsyncNode for RenderMarkdownNode {
         "text/html",
       ),
       "md" => (markdown.into_bytes(), "text/markdown"),
+      "yaml" | "yml" => (markdown.into_bytes(), "text/yaml"),
+      "txt" => (markdown.into_bytes(), "text/plain"),
       other => {
         return Err(input_error(
           &self.id,
-          format!("unknown format '{other}': expected 'html' or 'md'"),
+          format!("unknown format '{other}': expected 'html', 'md', 'yaml', or 'txt'"),
         ));
       }
     };
@@ -842,9 +844,13 @@ impl AsyncNode for RenderStudyNode {
 /// `render_audio` (Y4.3): join audio clips in order and loudness-normalise
 /// the result (two-pass EBU R128) into one `mp3` / `wav` / `m4a` file.
 /// Inputs: `clips` (array of `File` values or paths, in order),
-/// `target_lufs` (default -16), `format` (default `mp3`). Outputs
-/// `<id>_output` (File) and `<id>_lufs` (measured loudness, `null` for
-/// silence, which is left unnormalised).
+/// `target_lufs` (default -16), `format` (default `mp3`), optional
+/// `pause_ms` (inter-clip silence), `fade_ms` (clip boundary fades),
+/// `bitrate` (e.g. `"96k"`, default `"192k"` for lossy formats), and
+/// `channels` (`1` mono or `2` stereo). Outputs `<id>_output` (File),
+/// `<id>_lufs` (measured loudness, `null` for silence, which is left
+/// unnormalised), `<id>_seconds` (duration in seconds when `ffprobe` is
+/// available), and `<id>_duration` (`MM:SS` or `HH:MM:SS`).
 ///
 /// Every clip must resolve inside the run's artifact root: in the gateway
 /// the workflow is tenant-written, and this node must not become a way
@@ -862,12 +868,90 @@ impl RenderAudioNode {
   }
 }
 
+/// Validate an audio bitrate like `"96k"` or `"192k"` (32k..=320k) so
+/// arbitrary strings can never slip into ffmpeg arguments.
+fn parse_audio_bitrate(node: &str, raw: &str) -> Result<String, YanshiError> {
+  let trimmed = raw.trim();
+  let digits = trimmed.strip_suffix(['k', 'K']).ok_or_else(|| {
+    input_error(
+      node,
+      format!("invalid bitrate '{raw}': expected integer kbps like '96k' (32k..=320k)"),
+    )
+  })?;
+  let kbps: u16 = digits.parse().map_err(|_| {
+    input_error(
+      node,
+      format!("invalid bitrate '{raw}': expected integer kbps like '96k' (32k..=320k)"),
+    )
+  })?;
+  if !(32..=320).contains(&kbps) {
+    return Err(input_error(
+      node,
+      format!("bitrate '{raw}' out of range: expected 32k..=320k"),
+    ));
+  }
+  Ok(format!("{kbps}k"))
+}
+
+/// Optional output channel count: `1` (mono) or `2` (stereo).
+fn optional_audio_channels(
+  node: &str,
+  inputs: &AsyncNodeInputs,
+) -> Result<Option<u8>, YanshiError> {
+  let parsed = match inputs.get("channels") {
+    None | Some(FlowValue::Json(Value::Null)) => return Ok(None),
+    Some(FlowValue::Json(Value::Number(n))) => n.as_u64(),
+    Some(FlowValue::Json(Value::String(s))) => {
+      let trimmed = s.trim();
+      if trimmed.is_empty() {
+        return Ok(None);
+      }
+      trimmed.parse::<u64>().ok()
+    }
+    _ => None,
+  };
+  match parsed {
+    Some(1) => Ok(Some(1)),
+    Some(2) => Ok(Some(2)),
+    _ => Err(input_error(
+      node,
+      "invalid 'channels': expected 1 (mono) or 2 (stereo)",
+    )),
+  }
+}
+
+/// Format an audio duration in seconds as `MM:SS` (or `HH:MM:SS` when >= 1 hour).
+fn format_mm_ss(seconds: f64) -> String {
+  let total = seconds.max(0.0).round() as u64;
+  let hours = total / 3600;
+  let mins = (total % 3600) / 60;
+  let secs = total % 60;
+  if hours > 0 {
+    format!("{hours:02}:{mins:02}:{secs:02}")
+  } else {
+    format!("{mins:02}:{secs:02}")
+  }
+}
+
 /// (extension, MIME type, encoder arguments) per output `format`.
-fn audio_format(format: &str) -> Option<(&'static str, &'static str, &'static [&'static str])> {
+fn audio_format(format: &str, bitrate: &str) -> Option<(&'static str, &'static str, Vec<String>)> {
   Some(match format {
-    "mp3" => ("mp3", "audio/mpeg", &["-c:a", "libmp3lame", "-b:a", "192k"]),
-    "wav" => ("wav", "audio/wav", &["-c:a", "pcm_s16le"]),
-    "m4a" => ("m4a", "audio/mp4", &["-c:a", "aac", "-b:a", "192k"]),
+    "mp3" => (
+      "mp3",
+      "audio/mpeg",
+      vec![
+        "-c:a".into(),
+        "libmp3lame".into(),
+        "-b:a".into(),
+        bitrate.into(),
+      ],
+    ),
+    "wav" => ("wav", "audio/wav", vec!["-c:a".into(), "pcm_s16le".into()]),
+    "m4a" => (
+      "m4a",
+      "audio/mp4",
+      vec!["-c:a".into(), "aac".into(), "-b:a".into(), bitrate.into()],
+    ),
     _ => return None,
   })
 }
@@ -999,6 +1083,69 @@ fn ffmpeg_args(args: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
   full
 }
 
+fn optional_clamped_ms(inputs: &AsyncNodeInputs, key: &str, default_ms: u64, max_ms: u64) -> u64 {
+  match inputs.get(key) {
+    Some(FlowValue::Json(Value::Number(n))) => n.as_u64().unwrap_or(default_ms).min(max_ms),
+    Some(FlowValue::Json(Value::String(s))) => {
+      s.trim().parse::<u64>().unwrap_or(default_ms).min(max_ms)
+    }
+    _ => default_ms,
+  }
+}
+
+/// Build the ffmpeg `-filter_complex` graph that joins `clip_durations.len()`
+/// audio inputs with optional per-clip boundary fades (`fade_ms`) and
+/// inter-clip silent breathing pauses (`pause_ms`, omitted after the last
+/// clip).
+fn build_audio_concat_filter(
+  clip_durations: &[Option<f64>],
+  pause_ms: u64,
+  fade_ms: u64,
+) -> String {
+  let n = clip_durations.len();
+  if pause_ms == 0 && fade_ms == 0 {
+    let streams: String = (0..n).map(|i| format!("[{i}:a]")).collect();
+    return format!("{streams}concat=n={n}:v=0:a=1[a]");
+  }
+
+  let pause_secs = pause_ms as f64 / 1000.0;
+  let fade_secs = fade_ms as f64 / 1000.0;
+  let mut chains: Vec<String> = Vec::new();
+  let mut concat_inputs = String::new();
+
+  for (i, duration) in clip_durations.iter().enumerate() {
+    let mut filters: Vec<String> = Vec::new();
+    if fade_ms > 0 {
+      match duration.filter(|d| d.is_finite() && *d > 0.0) {
+        Some(dur) => {
+          let eff_fade = fade_secs.min(dur * 0.4);
+          if eff_fade >= 0.001 {
+            let out_start = (dur - eff_fade).max(0.0);
+            filters.push(format!("afade=t=in:st=0:d={eff_fade:.3}"));
+            filters.push(format!("afade=t=out:st={out_start:.3}:d={eff_fade:.3}"));
+          }
+        }
+        None => {
+          filters.push(format!("afade=t=in:st=0:d={fade_secs:.3}"));
+        }
+      }
+    }
+    if pause_ms > 0 && i + 1 < n {
+      filters.push(format!("apad=pad_dur={pause_secs:.3}"));
+    }
+
+    if filters.is_empty() {
+      concat_inputs.push_str(&format!("[{i}:a]"));
+    } else {
+      chains.push(format!("[{i}:a]{}[a{i}]", filters.join(",")));
+      concat_inputs.push_str(&format!("[a{i}]"));
+    }
+  }
+
+  chains.push(format!("{concat_inputs}concat=n={n}:v=0:a=1[a]"));
+  chains.join(";")
+}
+
 impl RenderAudioNode {
   fn clip_paths(&self, inputs: &AsyncNodeInputs) -> Result<Vec<std::path::PathBuf>, YanshiError> {
     let raw: Vec<std::path::PathBuf> = match inputs.get("clips") {
@@ -1032,6 +1179,37 @@ impl RenderAudioNode {
   ) -> Result<std::process::Output, YanshiError> {
     run_media_tool(&self.id, ffmpeg, workdir, root, ffmpeg_args(args)).await
   }
+
+  async fn probe_duration(
+    &self,
+    ffprobe: &std::path::Path,
+    workdir: &std::path::Path,
+    root: &std::path::Path,
+    clip: &std::path::Path,
+  ) -> Result<Option<f64>, YanshiError> {
+    let probe = run_media_tool(
+      &self.id,
+      ffprobe,
+      workdir,
+      root,
+      vec![
+        "-v".into(),
+        "error".into(),
+        "-show_entries".into(),
+        "format=duration".into(),
+        "-of".into(),
+        "csv=p=0".into(),
+        clip.to_path_buf().into(),
+      ],
+    )
+    .await?;
+    let duration = String::from_utf8_lossy(&probe.stdout)
+      .trim()
+      .parse::<f64>()
+      .ok()
+      .filter(|s| s.is_finite() && *s > 0.0);
+    Ok(duration)
+  }
 }
 
 #[async_trait]
@@ -1039,7 +1217,12 @@ impl AsyncNode for RenderAudioNode {
   async fn execute(&self, inputs: &AsyncNodeInputs) -> AsyncNodeResult {
     let clips = self.clip_paths(inputs)?;
     let format = optional_str(inputs, "format").unwrap_or("mp3");
-    let (extension, mime, encoder) = audio_format(format).ok_or_else(|| {
+    let bitrate = match optional_str(inputs, "bitrate") {
+      Some(raw) => parse_audio_bitrate(&self.id, raw)?,
+      None => "192k".to_string(),
+    };
+    let channels = optional_audio_channels(&self.id, inputs)?;
+    let (extension, mime, encoder) = audio_format(format, &bitrate).ok_or_else(|| {
       input_error(
         &self.id,
         format!("unknown format '{format}': expected mp3, wav or m4a"),
@@ -1049,22 +1232,40 @@ impl AsyncNode for RenderAudioNode {
       Some(FlowValue::Json(Value::Number(n))) => n.as_f64().unwrap_or(-16.0),
       _ => -16.0,
     };
+    let pause_ms = optional_clamped_ms(inputs, "pause_ms", 0, 10_000);
+    let fade_ms = optional_clamped_ms(inputs, "fade_ms", 0, 2_000);
     let ffmpeg = media_tool(&self.id, "ffmpeg")?;
+    let ffprobe = if fade_ms > 0 {
+      Some(media_tool(&self.id, "ffprobe")?)
+    } else {
+      crate::common::sandboxed::find_tool("ffprobe")
+    };
     let (root, workdir) = media_workdirs(&self.id, "audio").await?;
 
     let produced = async {
-      // 1. Join, re-encoding to one PCM stream.
+      let mut clip_durations: Vec<Option<f64>> = Vec::with_capacity(clips.len());
+      if fade_ms > 0
+        && let Some(ffprobe) = &ffprobe
+      {
+        for clip in &clips {
+          clip_durations.push(self.probe_duration(ffprobe, &workdir, &root, clip).await?);
+        }
+      } else {
+        clip_durations.resize(clips.len(), None);
+      }
+
+      // 1. Join, applying optional boundary fades and inter-clip pauses, to one PCM stream.
       let joined = workdir.join("joined.wav");
       let mut args: Vec<std::ffi::OsString> = Vec::new();
       for clip in &clips {
         args.push("-i".into());
         args.push(clip.clone().into());
       }
-      let streams: String = (0..clips.len()).map(|i| format!("[{i}:a]")).collect();
+      let filter_graph = build_audio_concat_filter(&clip_durations, pause_ms, fade_ms);
       args.extend(
         [
           "-filter_complex".to_string(),
-          format!("{streams}concat=n={}:v=0:a=1[a]", clips.len()),
+          filter_graph,
           "-map".to_string(),
           "[a]".to_string(),
         ]
@@ -1114,6 +1315,10 @@ impl AsyncNode for RenderAudioNode {
         lufs = Some(target);
       }
       encode.extend(["-ar", "44100"].map(Into::into));
+      if let Some(ch) = channels {
+        encode.push("-ac".into());
+        encode.push(ch.to_string().into());
+      }
       encode.extend(encoder.iter().map(Into::into));
       encode.push(out.clone().into());
       let encoded = self.ffmpeg(&ffmpeg, &workdir, &root, encode).await?;
@@ -1122,20 +1327,34 @@ impl AsyncNode for RenderAudioNode {
           .and_then(|stats| stat_f64(&stats, "output_i"))
           .or(lufs);
       }
+      let duration_secs = match &ffprobe {
+        Some(probe) => self.probe_duration(probe, &workdir, &root, &out).await.ok().flatten(),
+        None => None,
+      };
       let bytes = tokio::fs::read(&out)
         .await
         .map_err(|e| YanshiError::NodeExecutionFailed {
           message: format!("{}: ffmpeg wrote no output: {e}", self.id),
         })?;
-      Ok::<_, YanshiError>((bytes, lufs))
+      Ok::<_, YanshiError>((bytes, lufs, duration_secs))
     }
     .await;
     let _ = tokio::fs::remove_dir_all(&workdir).await;
-    let (bytes, lufs) = produced?;
+    let (bytes, lufs, duration_secs) = produced?;
     let mut outputs = output(&self.id, write_artifact(&self.id, &bytes, mime).await?);
     outputs.insert(
       format!("{}_lufs", self.id),
       FlowValue::Json(lufs.map_or(Value::Null, |v| serde_json::json!(v))),
+    );
+    outputs.insert(
+      format!("{}_seconds", self.id),
+      FlowValue::Json(duration_secs.map_or(Value::Null, |v| {
+        serde_json::json!((v * 100.0).round() / 100.0)
+      })),
+    );
+    outputs.insert(
+      format!("{}_duration", self.id),
+      FlowValue::Json(duration_secs.map_or(Value::Null, |v| Value::String(format_mm_ss(v)))),
     );
     Ok(outputs)
   }
@@ -2795,6 +3014,210 @@ mod tests {
       err.to_string().contains("outside this run's artifacts"),
       "{err}"
     );
+  }
+
+  #[test]
+  fn build_audio_concat_filter_adds_pauses_between_clips_and_fades_within_bounds() {
+    assert_eq!(
+      build_audio_concat_filter(&[None, None], 0, 0),
+      "[0:a][1:a]concat=n=2:v=0:a=1[a]"
+    );
+    assert_eq!(
+      build_audio_concat_filter(&[None, None], 450, 0),
+      "[0:a]apad=pad_dur=0.450[a0];[a0][1:a]concat=n=2:v=0:a=1[a]"
+    );
+    assert_eq!(
+      build_audio_concat_filter(&[Some(1.0), Some(1.0)], 450, 20),
+      "[0:a]afade=t=in:st=0:d=0.020,afade=t=out:st=0.980:d=0.020,apad=pad_dur=0.450[a0];\
+       [1:a]afade=t=in:st=0:d=0.020,afade=t=out:st=0.980:d=0.020[a1];\
+       [a0][a1]concat=n=2:v=0:a=1[a]"
+    );
+    // Short clip clamps fade duration to 40% of duration so fade-in and fade-out never collide.
+    assert_eq!(
+      build_audio_concat_filter(&[Some(0.05)], 450, 100),
+      "[0:a]afade=t=in:st=0:d=0.020,afade=t=out:st=0.030:d=0.020[a0];[a0]concat=n=1:v=0:a=1[a]"
+    );
+  }
+
+  /// Needs ffmpeg & ffprobe: `cargo test -p yanshi-nodes --lib render_audio_applies_pause_ms_and_fade_ms -- --ignored`.
+  #[tokio::test]
+  #[ignore = "needs ffmpeg"]
+  async fn render_audio_applies_pause_ms_and_fade_ms() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let root = tmp.path().to_path_buf();
+    let clips_dir = root.join("artifacts").join("speak");
+    std::fs::create_dir_all(&clips_dir).expect("dir");
+    for (name, freq) in [("1.wav", 440), ("2.wav", 660)] {
+      let status = std::process::Command::new("ffmpeg")
+        .args([
+          "-hide_banner",
+          "-loglevel",
+          "error",
+          "-y",
+          "-f",
+          "lavfi",
+          "-i",
+        ])
+        .arg(format!("sine=frequency={freq}:duration=1"))
+        .arg(clips_dir.join(name))
+        .status()
+        .expect("ffmpeg");
+      assert!(status.success());
+    }
+    let clips = json!([clips_dir.join("1.wav"), clips_dir.join("2.wav")]);
+    let outputs = run_context::with_artifact_root(
+      root,
+      RenderAudioNode::new("mix").execute(&inputs(&[
+        ("clips", clips),
+        ("pause_ms", json!(450)),
+        ("fade_ms", json!(20)),
+      ])),
+    )
+    .await
+    .expect("mixes with pause and fade");
+    let FlowValue::File { path, mime_type } = &outputs["mix_output"] else {
+      panic!("expected File");
+    };
+    assert_eq!(mime_type.as_deref(), Some("audio/mpeg"));
+    let probe = std::process::Command::new("ffprobe")
+      .args([
+        "-v",
+        "error",
+        "-show_entries",
+        "format=duration",
+        "-of",
+        "csv=p=0",
+      ])
+      .arg(path)
+      .output()
+      .expect("ffprobe");
+    let secs: f64 = String::from_utf8_lossy(&probe.stdout)
+      .trim()
+      .parse()
+      .expect("duration f64");
+    // 1.0s + 0.45s pause + 1.0s = 2.45s (allow MP3 framing tolerance)
+    assert!(
+      (secs - 2.45).abs() < 0.12,
+      "expected ~2.45s with 450ms inter-clip pause, got {secs:.3}s"
+    );
+    let FlowValue::Json(lufs) = &outputs["mix_lufs"] else {
+      panic!("lufs");
+    };
+    assert!(
+      (lufs.as_f64().expect("measured") + 16.0).abs() < 1.5,
+      "{lufs}"
+    );
+    let FlowValue::Json(reported_secs) = &outputs["mix_seconds"] else {
+      panic!("mix_seconds");
+    };
+    assert!(
+      (reported_secs.as_f64().expect("seconds") - 2.45).abs() < 0.12,
+      "{reported_secs}"
+    );
+    assert_eq!(outputs["mix_duration"], FlowValue::Json(json!("00:02")));
+  }
+
+  #[test]
+  fn audio_bitrate_channels_and_duration_helpers_validate_and_format() {
+    assert_eq!(parse_audio_bitrate("mix", "96k").expect("96k"), "96k");
+    assert_eq!(parse_audio_bitrate("mix", " 128K ").expect("128K"), "128k");
+    assert_eq!(parse_audio_bitrate("mix", "320k").expect("320k"), "320k");
+    for bad in ["", "16k", "512k", "96", "96k -f evil", "-1k", "abc"] {
+      assert!(parse_audio_bitrate("mix", bad).is_err(), "{bad:?}");
+    }
+
+    assert_eq!(
+      optional_audio_channels("mix", &inputs(&[])).expect("none"),
+      None
+    );
+    assert_eq!(
+      optional_audio_channels("mix", &inputs(&[("channels", json!(1))])).expect("mono"),
+      Some(1)
+    );
+    assert_eq!(
+      optional_audio_channels("mix", &inputs(&[("channels", json!("2"))])).expect("stereo"),
+      Some(2)
+    );
+    for bad in [json!(0), json!(3), json!(-1), json!("mono")] {
+      assert!(
+        optional_audio_channels("mix", &inputs(&[("channels", bad.clone())])).is_err(),
+        "{bad:?}"
+      );
+    }
+
+    assert_eq!(format_mm_ss(0.0), "00:00");
+    assert_eq!(format_mm_ss(65.4), "01:05");
+    assert_eq!(format_mm_ss(265.2), "04:25");
+    assert_eq!(format_mm_ss(3661.0), "01:01:01");
+  }
+
+  /// Needs ffmpeg & ffprobe: `cargo test -p yanshi-nodes --lib render_audio_respects_bitrate_and_mono_channels -- --ignored`.
+  #[tokio::test]
+  #[ignore = "needs ffmpeg"]
+  async fn render_audio_respects_bitrate_and_mono_channels() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let root = tmp.path().to_path_buf();
+    let clips_dir = root.join("artifacts").join("say");
+    std::fs::create_dir_all(&clips_dir).expect("dir");
+    let status = std::process::Command::new("ffmpeg")
+      .args([
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440:duration=2",
+        "-ac",
+        "2",
+      ])
+      .arg(clips_dir.join("stereo.wav"))
+      .status()
+      .expect("ffmpeg");
+    assert!(status.success());
+
+    let outputs = run_context::with_artifact_root(
+      root,
+      RenderAudioNode::new("pod").execute(&inputs(&[
+        ("clips", json!([clips_dir.join("stereo.wav")])),
+        ("bitrate", json!("96k")),
+        ("channels", json!(1)),
+      ])),
+    )
+    .await
+    .expect("encodes mono 96k mp3");
+
+    let FlowValue::File { path, .. } = &outputs["pod_output"] else {
+      panic!("expected File");
+    };
+    let probe = std::process::Command::new("ffprobe")
+      .args([
+        "-v",
+        "error",
+        "-select_streams",
+        "a:0",
+        "-show_entries",
+        "stream=channels,bit_rate",
+        "-of",
+        "csv=p=0",
+      ])
+      .arg(path)
+      .output()
+      .expect("ffprobe");
+    let stream_info = String::from_utf8_lossy(&probe.stdout);
+    let parts: Vec<&str> = stream_info.trim().split(',').collect();
+    assert_eq!(
+      parts.first().copied(),
+      Some("1"),
+      "expected mono: {stream_info}"
+    );
+    assert_eq!(
+      parts.get(1).copied(),
+      Some("96000"),
+      "expected 96k bitrate: {stream_info}"
+    );
+    assert_eq!(outputs["pod_duration"], FlowValue::Json(json!("00:02")));
   }
 
   #[test]

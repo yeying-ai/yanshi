@@ -105,7 +105,7 @@ impl GoogleProvider {
     }
 
     if let Some(thinking) = &request.thinking
-      && let Some(block) = thinking_config_to_google_value(thinking)
+      && let Some(block) = thinking_config_to_google_value_for_model(&request.model, thinking)
     {
       generation_config["thinkingConfig"] = block;
     }
@@ -133,18 +133,20 @@ impl GoogleProvider {
         ResponseFormat::Text => {}
       }
 
-      // Gemini 2.5 models count dynamic `thoughtsTokenCount` against
-      // `maxOutputTokens`. When structured JSON output is requested without
-      // an explicit caller `ThinkingConfig`, cap the thinking budget to 1024
-      // tokens and ensure `maxOutputTokens` has headroom (>= 16384) so
-      // unbounded reasoning never truncates the JSON payload mid-object.
+      // Gemini 2.5 / 3.x / 4 thinking models count dynamic `thoughtsTokenCount`
+      // against `maxOutputTokens`. When structured JSON output is requested
+      // without an explicit caller `ThinkingConfig`, cap reasoning (using
+      // `thinkingBudget: 1024` on 2.5/3.x or `thinkingLevel: "LOW"` on
+      // Gemini 4, which rejects `thinkingBudget` with HTTP 400) and ensure
+      // `maxOutputTokens` has headroom (>= 16384) so unbounded reasoning
+      // never truncates the JSON payload mid-object.
       if matches!(
         format,
         ResponseFormat::JsonObject | ResponseFormat::JsonSchema { .. }
       ) && request.thinking.is_none()
-        && request.model.contains("gemini-2.5")
+        && let Some(guard_cfg) = google_json_thinking_guard(&request.model)
       {
-        generation_config["thinkingConfig"] = json!({ "thinkingBudget": 1024 });
+        generation_config["thinkingConfig"] = guard_cfg;
         let cur_max = generation_config
           .get("maxOutputTokens")
           .and_then(Value::as_u64)
@@ -194,15 +196,39 @@ impl GoogleProvider {
   }
 }
 
+fn uses_google_thinking_level(model: &str) -> bool {
+  let clean = super::google_endpoint::strip_model_prefix(model).to_ascii_lowercase();
+  clean.starts_with("gemini-4-") && !clean.starts_with("gemini-4-argon") && !clean.contains("-tts")
+}
+
+fn google_json_thinking_guard(model: &str) -> Option<Value> {
+  let clean = super::google_endpoint::strip_model_prefix(model).to_ascii_lowercase();
+  if uses_google_thinking_level(&clean) {
+    return Some(json!({ "thinkingLevel": "LOW" }));
+  }
+  if clean.starts_with("gemini-2.5-")
+    || clean.starts_with("gemini-3.1-pro")
+    || (clean.starts_with("gemini-3.5-flash") && !clean.contains("-lite"))
+    || clean.starts_with("gemini-3.6-flash")
+    || (clean.starts_with("gemini-3.8-flash")
+      && !clean.contains("-lite")
+      && !clean.contains("-tts"))
+  {
+    return Some(json!({ "thinkingBudget": 1024 }));
+  }
+  None
+}
+
 /// Convert an OpenAI-shaped `content` field (string, or an array of typed
 /// parts) into a Gemini `parts` array.
 ///
-/// Supported part types: `text`, `image_url`, and `video_url` (P-LLM2.4
-/// follow-up — Gemini's `generateContent` accepts video the same way it
-/// accepts images: `inline_data` for base64, `file_data` for a remote
+/// Supported part types: `text`, `image_url`, `document_url` (AK3 — native
+/// inline PDF via `inline_data` or remote URI via `file_data`), and `video_url`
+/// (P-LLM2.4 follow-up — Gemini's `generateContent` accepts video the same way
+/// it accepts images: `inline_data` for base64, `file_data` for a remote
 /// reference, including YouTube links passed directly without the Files
-/// API). An `image_url` value can be either a string or an object
-/// `{ "url": "..." }`; a `video_url` value is always an object
+/// API). An `image_url` or `document_url` value can be either a string or an
+/// object `{ "url": "..." }`; a `video_url` value is always an object
 /// `{ "url": "...", "media_type": "..." }` (`media_type` optional — see
 /// [`crate::multimodal::VideoUrl`]). Data URLs of the form
 /// `data:<mime>;base64,<payload>` are decoded into Gemini's `inline_data`
@@ -256,6 +282,37 @@ pub(crate) fn openai_content_to_gemini_parts(content: &Value) -> Vec<Value> {
           parts.push(json!({
             "file_data": {
               "mime_type": "image/jpeg",
+              "file_uri": url,
+            }
+          }));
+        }
+      }
+      // AK3: native PDF/document input. `MultimodalMessage::to_openai_format`
+      // collapses `DocumentData` (base64) into `document_url` with a `data:`
+      // URI, mirroring `image_url`/`video_url`.
+      "document_url" => {
+        let url = obj
+          .get("document_url")
+          .and_then(|v| match v {
+            Value::String(s) => Some(s.as_str()),
+            Value::Object(map) => map.get("url").and_then(Value::as_str),
+            _ => None,
+          })
+          .unwrap_or("");
+        if url.is_empty() {
+          continue;
+        }
+        if let Some((mime_type, data)) = super::parse_data_url(url) {
+          parts.push(json!({
+            "inline_data": {
+              "mime_type": mime_type,
+              "data": data,
+            }
+          }));
+        } else {
+          parts.push(json!({
+            "file_data": {
+              "mime_type": "application/pdf",
               "file_uri": url,
             }
           }));
@@ -435,6 +492,41 @@ pub(crate) fn thinking_config_to_google_value(config: &ThinkingConfig) -> Option
   }
   let budget = config.to_token_budget().map_or(-1, i64::from);
   Some(json!({ "thinkingBudget": budget, "includeThoughts": true }))
+}
+
+/// Model-aware encoder for Gemini `generationConfig.thinkingConfig`.
+///
+/// Gemini 4 thinking models (e.g. `gemini-4-hydrogen`) reject `thinkingBudget`
+/// with HTTP 400 and accept `thinkingLevel` (`LOW` / `MEDIUM` / `HIGH`) instead.
+pub(crate) fn thinking_config_to_google_value_for_model(
+  model: &str,
+  config: &ThinkingConfig,
+) -> Option<Value> {
+  if !uses_google_thinking_level(model) {
+    return thinking_config_to_google_value(config);
+  }
+  let level = match config {
+    ThinkingConfig::Auto => return Some(json!({ "includeThoughts": true })),
+    ThinkingConfig::Disabled => return None,
+    ThinkingConfig::Low => "LOW",
+    ThinkingConfig::Medium => "MEDIUM",
+    ThinkingConfig::High => "HIGH",
+    ThinkingConfig::Budget(n) => {
+      if *n <= 1024 {
+        "LOW"
+      } else if *n <= 8192 {
+        "MEDIUM"
+      } else {
+        "HIGH"
+      }
+    }
+    ThinkingConfig::Effort(s) => match s.to_ascii_lowercase().as_str() {
+      "minimal" | "low" => "LOW",
+      "high" => "HIGH",
+      _ => "MEDIUM",
+    },
+  };
+  Some(json!({ "thinkingLevel": level, "includeThoughts": true }))
 }
 
 /// Y10.3: the text of the `thought: true` parts — Gemini's reasoning
@@ -1584,6 +1676,80 @@ mod tests {
   }
 
   #[test]
+  fn openai_content_to_gemini_parts_handles_base64_pdf_data_url() {
+    let content = json!([
+      {"type": "text", "text": "analyze figures"},
+      {
+        "type": "document_url",
+        "document_url": {"url": "data:application/pdf;base64,JVBERi0xLjQ="}
+      }
+    ]);
+    let parts = openai_content_to_gemini_parts(&content);
+    assert_eq!(parts.len(), 2);
+    assert_eq!(parts[0], json!({"text": "analyze figures"}));
+    assert_eq!(
+      parts[1],
+      json!({
+        "inline_data": {
+          "mime_type": "application/pdf",
+          "data": "JVBERi0xLjQ=",
+        }
+      })
+    );
+  }
+
+  #[test]
+  fn openai_content_to_gemini_parts_handles_remote_pdf_url() {
+    let content = json!([
+      {
+        "type": "document_url",
+        "document_url": {"url": "https://arxiv.org/pdf/2612.34628.pdf"}
+      }
+    ]);
+    let parts = openai_content_to_gemini_parts(&content);
+    assert_eq!(parts.len(), 1);
+    assert_eq!(
+      parts[0],
+      json!({
+        "file_data": {
+          "mime_type": "application/pdf",
+          "file_uri": "https://arxiv.org/pdf/2612.34628.pdf",
+        }
+      })
+    );
+  }
+
+  #[test]
+  fn build_request_body_routes_multimodal_document_to_inline_data() {
+    use crate::multimodal::MultimodalMessage;
+
+    let provider = GoogleProvider::new("test-key", None).unwrap();
+    let message = MultimodalMessage::user()
+      .add_text("extract diagram topology")
+      .add_document_data("JVBERi0xLjQ=", "application/pdf")
+      .build()
+      .to_openai_format();
+
+    let request = ProviderRequest {
+      model: "gemini-4-hydrogen".to_string(),
+      messages: vec![message],
+      stream: false,
+      parameters: std::collections::HashMap::new(),
+      tools: None,
+      tool_choice: None,
+      thinking: None,
+      response_format: None,
+    };
+
+    let body = provider.build_request_body(&request);
+    let parts = body["contents"][0]["parts"].as_array().expect("parts");
+    assert_eq!(parts.len(), 2);
+    assert_eq!(parts[0]["text"], "extract diagram topology");
+    assert_eq!(parts[1]["inline_data"]["mime_type"], "application/pdf");
+    assert_eq!(parts[1]["inline_data"]["data"], "JVBERi0xLjQ=");
+  }
+
+  #[test]
   fn is_youtube_url_recognizes_standard_and_short_forms() {
     assert!(is_youtube_url("https://www.youtube.com/watch?v=abc123"));
     assert!(is_youtube_url("https://youtube.com/watch?v=abc123"));
@@ -1660,6 +1826,18 @@ mod tests {
     assert_eq!(on["thinkingBudget"], 1024);
     let off = thinking_config_to_google_value(&ThinkingConfig::Disabled).unwrap();
     assert!(off.get("includeThoughts").is_none());
+
+    // Gemini 4 thinking models use `thinkingLevel` instead of `thinkingBudget`.
+    let g4_med =
+      thinking_config_to_google_value_for_model("gemini-4-hydrogen", &ThinkingConfig::Medium)
+        .unwrap();
+    assert_eq!(g4_med["thinkingLevel"], "MEDIUM");
+    assert_eq!(g4_med["includeThoughts"], true);
+    assert!(g4_med.get("thinkingBudget").is_none());
+    assert!(
+      thinking_config_to_google_value_for_model("gemini-4-hydrogen", &ThinkingConfig::Disabled)
+        .is_none()
+    );
   }
 
   #[test]
@@ -1767,6 +1945,46 @@ mod tests {
     assert!(gc["responseSchema"]["properties"]["items"]["minItems"].is_null());
     assert_eq!(gc["thinkingConfig"]["thinkingBudget"], 1024);
     assert_eq!(gc["maxOutputTokens"], 16384);
+
+    // Gemini 3.5 Flash and 3.8 Flash count thinking tokens against
+    // maxOutputTokens and accept `thinkingBudget`.
+    for budget_model in ["gemini-3.5-flash", "gemini-3.8-flash"] {
+      let mut r = req.clone();
+      r.model = budget_model.to_string();
+      let b = provider.build_request_body(&r);
+      assert_eq!(
+        b["generationConfig"]["thinkingConfig"]["thinkingBudget"], 1024,
+        "{budget_model} must receive thinkingBudget guard"
+      );
+      assert_eq!(b["generationConfig"]["maxOutputTokens"], 16384);
+    }
+
+    // Gemini 4 Hydrogen rejects `thinkingBudget` with HTTP 400 and uses
+    // `thinkingLevel: "LOW"` + output headroom instead.
+    let mut req_g4 = req.clone();
+    req_g4.model = "gemini-4-hydrogen".to_string();
+    let body_g4 = provider.build_request_body(&req_g4);
+    assert_eq!(
+      body_g4["generationConfig"]["thinkingConfig"]["thinkingLevel"],
+      "LOW"
+    );
+    assert!(
+      body_g4["generationConfig"]["thinkingConfig"]
+        .get("thinkingBudget")
+        .is_none(),
+      "gemini-4-hydrogen must not receive thinkingBudget"
+    );
+    assert_eq!(body_g4["generationConfig"]["maxOutputTokens"], 16384);
+
+    for non_guarded in ["gemini-3.5-flash-lite", "gemini-4-argon"] {
+      let mut r = req.clone();
+      r.model = non_guarded.to_string();
+      let b = provider.build_request_body(&r);
+      assert!(
+        b["generationConfig"].get("thinkingConfig").is_none(),
+        "{non_guarded} must not receive thinkingConfig guard"
+      );
+    }
 
     // Untyped object or recursive $ref falls back to JSON mime mode cleanly.
     let untyped = json!({

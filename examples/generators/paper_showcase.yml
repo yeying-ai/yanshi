@@ -1,0 +1,945 @@
+# AK3 — `paper_showcase`: Multimodal Paper PDF -> SpecDraw MCP Self-Healing Architecture Diagram + Editorial Draft + Optional Multi-Speaker Podcast.
+#
+# Pipeline:
+#   0. Source ingestion:
+#      - Native PDF passed directly to Gemini (`document_source`, auto-normalizing
+#        arXiv `/abs/` and `/html/` URLs to `/pdf/<id>.pdf`) so the model inspects
+#        original paper figures (Figure 1/2), equations, and tables visually.
+#      - Optional arXiv LaTeX source (`fetch_arxiv`) + pasted `paper_text` / `chunks`
+#        as exact textual/numerical supplement.
+#      - Live IR v0.1 JSON Schema fetched from `specdraw mcp` (`specdraw_schema`).
+#   1. Multimodal paper understanding (`analyze_paper`, `llm` with `document_source` + `json_schema`):
+#      extracts visual figure structure, architecture topology, bilingual `editorial.yaml`
+#      copy, cited benchmarks, engineering tricks, and sober critique.
+#   2. SpecDraw authoring + deterministic 1–2 round MCP self-healing (`draft_specdraw` ->
+#      `validate_v1` (`specdraw_validate`) -> `self_heal_specdraw` (`while`, up to 2 repair
+#      iterations until `0 error / 0 warn`) -> `render_specdraw` (`specdraw_render`, both
+#      light & dark SVGs) -> `render_svg` resvg verification + `.specdraw.yaml` + `editorial.yaml`).
+#   3. Optional parallel dual-host podcast branch (`include_podcast: true`):
+#      V3.2 Co-Host script -> ruthless editor & TTS sanitizer -> whole-act Gemini
+#      multi-speaker TTS -> EBU R128 `-16 LUFS` MP3.
+#
+# Example (diagram + editorial bundle, fast):
+#   yanshi workflow run examples/generators/paper_showcase.yml --timeout 300s \
+#     --input arxiv_url "https://arxiv.org/abs/2612.34628" \
+#     --input include_podcast false \
+#     --output-dir out/paper-2612-34628
+#
+# Example (full bundle including podcast MP3, requires `--features mcp` + `specdraw` + `ffmpeg`):
+#   yanshi workflow run examples/generators/paper_showcase.yml --timeout 420s \
+#     --input arxiv_url "https://arxiv.org/abs/2612.34628" \
+#     --input include_podcast true \
+#     --output-dir out/paper-2612-34628
+name: paper_showcase
+description: "多模态论文精读包一键流水线：Gemini 原生直读论文 PDF（含原图）→ 挂载本机 `specdraw mcp`（schema/validate/render）经 1–2 轮确定性自愈至 0 error / 0 warn 产出双主题 SVG 与 `.specdraw.yaml` → 生成可直接落盘 `rustineverything-content/papers/<arxiv_id>/` 的 `editorial.yaml` 草案及可选双人深度播客 MP3"
+
+inputs:
+  arxiv_url:
+    description: "论文 arXiv 链接（如 https://arxiv.org/abs/2612.34628；自动直拉 PDF 供 Gemini 原生读图并辅以 LaTeX 源码）"
+    default: ""
+  pdf_source:
+    description: "论文 PDF URL 或本地 PDF 路径（留空则复用 `arxiv_url`；两者皆空时降级为纯文本 `paper_text` / `chunks`）"
+    default: ""
+  paper_text:
+    description: "补充论文文本、摘要或精读笔记（当 `arxiv_url`/`pdf_source` 均为空时作为主素材）"
+    default: ""
+  chunks:
+    description: "Notebook 已入库论文分块列表：[{chunk_id, source_id, content}]"
+    default: []
+  arxiv_id:
+    description: "可选论文编号（如 2612.34628，留空则从 `arxiv_url` 或论文正文中自动识别）"
+    default: ""
+  diagram_kind:
+    description: "SpecDraw 图表类型（论文主架构图默认 `arch`，亦可切换 `flowchart`/`sequence`）"
+    default: "arch"
+  specdraw_command:
+    description: "本机 SpecDraw stdio MCP Server 启动命令（默认 PATH 中的 `specdraw mcp`）"
+    default: ["specdraw", "mcp"]
+  include_podcast:
+    description: "是否并行生成双人深度播客 MP3（需 ffmpeg 与 Gemini TTS）"
+    default: false
+  minutes:
+    description: "开启 `include_podcast` 时的目标单集时长（分钟）"
+    default: 5
+  acts:
+    description: "开启 `include_podcast` 时的播客分幕数（2 或 3 幕）"
+    default: 3
+  language:
+    description: "播客对话语言"
+    default: "中文（简体）"
+  chat_model:
+    description: "多模态 PDF 理解、SpecDraw 生成/自愈与播客编剧模型（推荐 gemini-4-hydrogen / gemini-3.8-flash）"
+    default: "gemini-4-hydrogen"
+  tts_model:
+    description: "原生多说话人语音合成模型"
+    default: "gemini-3.8-flash-tts"
+  host_voice:
+    description: "联合主播 A（Host，女声）预置音色"
+    default: "Aoede"
+  guest_voice:
+    description: "首席拆解者 B（Guest，男声）预置音色"
+    default: "Charon"
+  pause_ms:
+    description: "播客幕间自然呼吸停顿（毫秒）"
+    default: 450
+  fade_ms:
+    description: "播客每幕首尾防爆音微淡入淡出（毫秒）"
+    default: 20
+  target_lufs:
+    description: "播客响度标准化目标（LUFS）"
+    default: -16
+  bitrate:
+    description: "播客 MP3 输出码率（人声播客推荐 96k，约 3 MB/5 分钟；音乐/高保真可用 192k）"
+    default: "96k"
+  channels:
+    description: "播客声道数（1=单声道人声播客体积减半无听感损失，2=立体声）"
+    default: 1
+  publish_date:
+    description: "可选发布日期（YYYY-MM-DD，用于生成 podcasts/<slug>/episode.yaml 的 date 字段）"
+    default: ""
+  episode_id:
+    description: "可选播客节目序号（用于生成 episode.yaml 的 id 字段）"
+    default: 1
+
+nodes:
+  - id: options
+    type: template
+    parameters:
+      output_format: json
+      template: |
+        {
+          "has_arxiv": {% if arxiv_url != "" %}true{% else %}false{% endif %},
+          "has_pdf": {% if pdf_source != "" or arxiv_url != "" %}true{% else %}false{% endif %},
+          "resolved_pdf": {% if pdf_source != "" %}{{ pdf_source | json_encode() }}{% elif arxiv_url != "" %}{{ arxiv_url | json_encode() }}{% else %}""{% endif %},
+          "chat_model": {{ chat_model | json_encode() }},
+          "specdraw_cmd": {{ specdraw_command | json_encode() }},
+          "schema_params": {"kind": {{ diagram_kind | json_encode() }}},
+          "want_podcast": {% if include_podcast %}true{% else %}false{% endif %},
+          "target_cn_chars": {{ minutes * 305 }},
+          "target_en_words": {{ minutes * 165 }}
+        }
+
+  - id: fetch_arxiv
+    type: arxiv
+    dependencies: ["options"]
+    run_if: "{{ nodes.options.outputs.has_arxiv }}"
+    parameters:
+      url: "{{ arxiv_url }}"
+      fetch_source: true
+      simplify_latex: true
+
+  - id: fetch_specdraw_schema
+    type: mcp
+    dependencies: ["options"]
+    input_mapping:
+      server_command: "{{ nodes.options.outputs.specdraw_cmd }}"
+      tool_params: "{{ nodes.options.outputs.schema_params }}"
+    parameters:
+      tool_name: "specdraw_schema"
+      timeout_ms: 15000
+      max_retries: 2
+
+  - id: source_bundle
+    type: template
+    dependencies: ["options"]
+    input_mapping:
+      arxiv_simple: "{{ nodes.fetch_arxiv.outputs.simple_latex_content }}"
+      arxiv_expanded: "{{ nodes.fetch_arxiv.outputs.expanded_content }}"
+      fetched_id: "{{ nodes.fetch_arxiv.outputs.paper_id }}"
+    parameters:
+      template: |
+        {% if chunks | length > 0 %}{% for c in chunks %}[{{ c.chunk_id }}] {{ c.content }}
+
+        {% endfor %}{% endif %}{% if fetched_id is defined and fetched_id %}arXiv ID: {{ fetched_id }}
+
+        {% elif arxiv_id != "" %}arXiv ID: {{ arxiv_id }}
+
+        {% endif %}{% if arxiv_expanded is defined and arxiv_expanded %}{{ arxiv_expanded | truncate(length=48000) }}
+
+        {% elif arxiv_simple is defined and arxiv_simple %}{{ arxiv_simple | truncate(length=48000) }}
+
+        {% endif %}{% if paper_text != "" %}{{ paper_text | truncate(length=28000) }}{% endif %}
+
+  # ── Step 1: Multimodal PDF Analysis (Original Figures + Method + Benchmarks) ─
+  - id: analysis_prompt
+    type: template
+    dependencies: ["source_bundle", "options"]
+    input_mapping:
+      supplement: "{{ nodes.source_bundle.outputs.output }}"
+      has_pdf: "{{ nodes.options.outputs.has_pdf }}"
+    parameters:
+      template: |
+        你是一位兼具顶会审稿人功底、系统架构师洞察力与顶级技术刊物主编品味的研究员。
+        {% if has_pdf %}本请求已直接附带论文原件 PDF（含所有原文架构图 Figure 1 / Figure 2、数学公式与主实验表格）。请优先精读 PDF 原图与方法章节，并用下方文本/LaTeX 补充核对精确符号与数值。{% else %}请深度研读下方论文材料。{% endif %}
+
+        请输出严格忠实于论文原文的结构化精读分析 JSON（严禁编造任何原文不存在的模块、数字或对比基准）：
+        1. `paper_id`：论文编号（优先使用 `arXiv` 编号如 `2612.34628`，无则留简短标识）；`paper_slug`：短横线英文标识（如 `smat-arch`）；`paper_label`（如 `SMAT (arXiv:2612.34628)`）；`paper_title`：论文英文原题；`domain_zh`（如 `多智能体与集体智能`）；`stack_tags`（如 `Multi-Agent · Self-Organizing · KV-Cache Safe`）。
+        2. `editorial_note_zh` / `editorial_note_en`：各 1 段高密度旗舰编辑导读（中文约 130–200 字，英文约 45–70 词），直击旧范式破局点、核心机制与 2–3 个带基准名的硬核实验结论。
+        3. `diagram_title_zh` / `diagram_title_en`、`diagram_caption_zh` / `diagram_caption_en`：用于站点双主题架构图卡片的标题与图注（说明主链路、核心升级与关键数据流）。
+        4. `audio_title_zh` / `audio_title_en`：用于精读播客与站内音频条的中英标题；`podcast_tags`：2–3 枚可复用的领域标签（如 `["多智能体", "Agent"]`、`["视觉表征", "世界模型"]`、`["语音安全", "音频模型"]`，严禁单篇论文缩写孤儿标签，也不要重复一级分类 `论文精读`）。
+        5. `figure_visual_notes`：逐项复盘论文原 PDF 中关键架构图（Figure 1/2 等）的视觉结构、阶段划分、分支走向、张量/数据维度与与旧方法的对照差异（如未附 PDF 则基于方法章节重建）。
+        6. `arch_topology_brief`：为 `SpecDraw` `{{ diagram_kind }}` 绘图引擎准备的精确结构蓝图：明确 3–5 个层次（每层 2–3 个核心节点）、每节点精炼标题与副标题（含真实维度/原语/关键指标）、6–12 条有向边（区分唯一一条 `main` 主链路 `step: 1..N`、次级 `normal` 流与 `dashed` 训练/约束/辅助路径）及 3 条图例说明。
+        7. `concrete_analogy`：设计 1 个让一线系统/算法工程师瞬间听懂的具象类比，必须严格贴合论文真实机制、不失真。
+        8. `engineering_tricks`：1–4 条最让一线工程师拍案叫绝的底层系统/算法巧思与原文鲜活案例。
+        9. `key_benchmarks`：3–5 组原文最具代表性的锚点实验数字、基线对比与图表/章节出处（严禁虚构）。
+        10. `sober_critique`：2–3 条冷静质疑、隐藏成本、失效边界或生产落地风险。
+        11. `closing_question`：设计 1 个抛给一线听众、能引发工程反思的开放式收尾问题（紧扣论文核心权衡与工程师日常工作流，拒绝学术摘要式总结）。
+
+        文本与 LaTeX 补充材料：
+        {{ supplement | truncate(length=52000) }}
+
+  - id: analyze_paper
+    type: llm
+    dependencies: ["analysis_prompt", "options"]
+    input_mapping:
+      prompt: "{{ nodes.analysis_prompt.outputs.output }}"
+      model: "{{ nodes.options.outputs.chat_model }}"
+      document_source: "{{ nodes.options.outputs.resolved_pdf }}"
+    parameters:
+      temperature: 0.3
+      max_tokens: 8192
+      system: "你是严谨的顶会审稿人与技术刊物主编。结合附带的论文 PDF 原图与正文材料，提炼 100% 忠实于原文的架构拓扑与双语精读元数据，严禁捏造任何指标或模块，仅输出合法 JSON。"
+      json_schema:
+        type: object
+        required:
+          - paper_id
+          - paper_slug
+          - paper_label
+          - paper_title
+          - domain_zh
+          - stack_tags
+          - editorial_note_zh
+          - editorial_note_en
+          - diagram_title_zh
+          - diagram_title_en
+          - diagram_caption_zh
+          - diagram_caption_en
+          - audio_title_zh
+          - audio_title_en
+          - podcast_tags
+          - figure_visual_notes
+          - arch_topology_brief
+          - concrete_analogy
+          - engineering_tricks
+          - key_benchmarks
+          - sober_critique
+          - closing_question
+        properties:
+          paper_id: { type: string }
+          paper_slug: { type: string }
+          paper_label: { type: string }
+          paper_title: { type: string }
+          domain_zh: { type: string }
+          stack_tags: { type: string }
+          editorial_note_zh: { type: string }
+          editorial_note_en: { type: string }
+          diagram_title_zh: { type: string }
+          diagram_title_en: { type: string }
+          diagram_caption_zh: { type: string }
+          diagram_caption_en: { type: string }
+          audio_title_zh: { type: string }
+          audio_title_en: { type: string }
+          podcast_tags:
+            type: array
+            minItems: 2
+            maxItems: 3
+            items: { type: string }
+          figure_visual_notes: { type: string }
+          arch_topology_brief: { type: string }
+          concrete_analogy: { type: string }
+          engineering_tricks:
+            type: array
+            minItems: 1
+            maxItems: 4
+            items: { type: string }
+          key_benchmarks:
+            type: array
+            minItems: 1
+            maxItems: 5
+            items:
+              type: object
+              required: [metric, value, baseline_comparison, source_locator]
+              properties:
+                metric: { type: string }
+                value: { type: string }
+                baseline_comparison: { type: string }
+                source_locator: { type: string }
+          sober_critique:
+            type: array
+            minItems: 1
+            maxItems: 4
+            items: { type: string }
+          closing_question: { type: string }
+
+  # ── Step 2: SpecDraw IR v0.1 Authoring + Deterministic MCP Self-Healing ──
+  - id: draft_specdraw_prompt
+    type: template
+    dependencies: ["analyze_paper", "fetch_specdraw_schema", "options"]
+    input_mapping:
+      analysis: "{{ nodes.analyze_paper.outputs.output }}"
+      schema_mcp: "{{ nodes.fetch_specdraw_schema.outputs.output }}"
+    parameters:
+      template: |
+        你是顶级工程架构图设计师，精通 `SpecDraw` 声明式 IR v0.1（严格 `deny_unknown_fields`）。
+        请严格基于下方论文架构分析与本机 `specdraw mcp` 返回的实时 JSON Schema，编写一份零错误、零警告的 `.specdraw.yaml`（`diagram.kind: "{{ diagram_kind }}"`）。
+
+        SpecDraw IR v0.1 顶层结构（严禁发明未定义字段，严禁手算像素 `x`/`y` 或写 `overrides`）：
+        ```yaml
+        version: "0.1"
+        meta:
+          slug: "{{ analysis.paper_slug }}"
+          title: "<主标题，关键算法/代码符号用反引号包裹以渲染 JetBrains Mono>"
+          subtitle: "<一句精炼副标题：核心范式突破 · 关键指标>"
+          domain: "{{ analysis.domain_zh }}"
+          stack: "{{ analysis.stack_tags }}"
+          forbidden: ["示意图", "TODO", "待补充"]
+        theme:
+          preset: "editorial-light"
+        canvas:
+          width: 1440
+          height: 960
+        diagram:
+          kind: "{{ diagram_kind }}"
+          ...
+        ```
+
+        高质量排版铁律（确保一次逼近 `0 error / 0 warn`）：
+        1. 若 `diagram.kind == "arch"`：
+           - 设计 **4–5 层**（`layers[]`，每层 `name` 含 `\n` 控制 4–6 字宽度，如 `"输入与\n预处理"`；`tone` 从 `blue | purple | teal | green | amber | slate` 区分语义；4 层配 `canvas.height: 940`，5 层配 `canvas.height: 1040`；若同层 3 个节点或边标签密集，设 `height_weight: 1.2`）。
+           - 12 列网格严格留白：每层 **2–3 个节点**；同排相邻节点间至少留 `0.5` 列空隙，最后一个节点满足 `col + span <= 11.7`（例如 2 节点用 `col: 0.4, span: 5.0` + `col: 6.6, span: 5.0`；3 节点用 `col: 0.3, span: 3.4` + `col: 4.2, span: 3.5` + `col: 8.3, span: 3.4`）。
+           - 防 `TEXT_OVERFLOW`：节点 `title` 控制在 **18 个中文字符内**，`subtitle` 控制在 **36 个中文字符内**（或用极短的 `·` 分隔要点），绝不塞进整段散文。
+           - 节点 `shape` 仅使用合法值：`auto | card | queue | macro | kernel | database | container`（可对关键产出节点用 `kernel`，存储/共享状态用 `database`，并行队列/多支路用 `queue`）。
+           - 边 `edges[]` 遵循：只给唯一主链路设 `kind: "main"` 并标连续 `step: 1..N`；辅助/训练/约束边用 `normal` 或 `dashed`；**跨 2 层以上跳跃边或回环边必须加 `corridor: "left"` / `"right"` / `"top"`** 防穿节点（`EDGE_THROUGH_NODE` / `ROUTING_FALLBACK`）；边 `label` 严控 **14 个字符内** 防 `LABEL_COLLISION`。
+           - 必配 3 条简洁 `legend: [{ kind, label }]`。
+        2. 所有 YAML 含冒号/反引号/括号的字符串均使用双引号包裹，确保 100% 合法 YAML。
+        3. 所有模块名、维度与指标必须 100% 忠实于下方论文分析，严禁捏造。
+
+        论文视觉原图与架构拓扑分析：
+        - 标题：{{ analysis.paper_title }} ({{ analysis.paper_label }})
+        - 原图视觉结构：{{ analysis.figure_visual_notes }}
+        - 架构拓扑蓝图：{{ analysis.arch_topology_brief }}
+        - 核心实验锚点：{{ analysis.key_benchmarks | json_encode() }}
+
+        本机 `specdraw_schema(kind="{{ diagram_kind }}")` 实时 Schema：
+        {{ schema_mcp.content.0.text | truncate(length=14000) }}
+
+  - id: draft_specdraw
+    type: llm
+    dependencies: ["draft_specdraw_prompt", "options"]
+    input_mapping:
+      prompt: "{{ nodes.draft_specdraw_prompt.outputs.output }}"
+      model: "{{ nodes.options.outputs.chat_model }}"
+    parameters:
+      temperature: 0.2
+      max_tokens: 8192
+      system: "你是精通 SpecDraw IR v0.1 的工程架构图作者。只输出合法 JSON，其中 `specdraw_yaml` 是可直接通过 `specdraw validate` 的完整 YAML 文本（不要附带 Markdown 代码围栏）。"
+      json_schema:
+        type: object
+        required: [specdraw_yaml, design_rationale]
+        properties:
+          specdraw_yaml: { type: string }
+          design_rationale: { type: string }
+
+  - id: validate_v1_params
+    type: template
+    dependencies: ["draft_specdraw", "options"]
+    input_mapping:
+      draft: "{{ nodes.draft_specdraw.outputs.output }}"
+      cmd: "{{ nodes.options.outputs.specdraw_cmd }}"
+    parameters:
+      output_format: json
+      template: |
+        {
+          "tool_params": {"source": {{ draft.specdraw_yaml | json_encode() }}},
+          "server_command": {{ cmd | json_encode() }}
+        }
+
+  - id: validate_v1
+    type: mcp
+    dependencies: ["validate_v1_params"]
+    input_mapping:
+      server_command: "{{ nodes.validate_v1_params.outputs.server_command }}"
+      tool_params: "{{ nodes.validate_v1_params.outputs.tool_params }}"
+    parameters:
+      tool_name: "specdraw_validate"
+      timeout_ms: 15000
+      max_retries: 2
+
+  - id: parse_v1
+    type: template
+    dependencies: ["validate_v1"]
+    input_mapping:
+      res: "{{ nodes.validate_v1.outputs.output }}"
+    parameters:
+      output_format: json
+      template: "{{ res.content.0.text }}"
+
+  - id: init_heal_state
+    type: template
+    dependencies: ["draft_specdraw", "parse_v1", "analyze_paper", "fetch_specdraw_schema", "options"]
+    input_mapping:
+      draft: "{{ nodes.draft_specdraw.outputs.output }}"
+      v1_ok: "{{ nodes.parse_v1.outputs.ok }}"
+      v1_errors: "{{ nodes.parse_v1.outputs.error_count }}"
+      v1_warnings: "{{ nodes.parse_v1.outputs.warning_count }}"
+      v1_diags: "{{ nodes.parse_v1.outputs.diagnostics }}"
+      analysis: "{{ nodes.analyze_paper.outputs.output }}"
+      schema_mcp: "{{ nodes.fetch_specdraw_schema.outputs.output }}"
+      chat_m: "{{ nodes.options.outputs.chat_model }}"
+      cmd: "{{ nodes.options.outputs.specdraw_cmd }}"
+    parameters:
+      output_format: json
+      template: |
+        {
+          "current_yaml": {{ draft.specdraw_yaml | json_encode() }},
+          "validation_ok": {{ v1_ok | json_encode() }},
+          "error_count": {{ v1_errors | json_encode() }},
+          "warning_count": {{ v1_warnings | json_encode() }},
+          "diagnostics": {{ v1_diags | json_encode() }},
+          "needs_repair": {% if not v1_ok or v1_errors > 0 or v1_warnings > 0 %}true{% else %}false{% endif %},
+          "repair_log": [],
+          "paper_summary": {{ analysis.arch_topology_brief | json_encode() }},
+          "schema_text": {{ schema_mcp.content.0.text | truncate(length=10000) | json_encode() }},
+          "model": {{ chat_m | json_encode() }},
+          "heal_cmd": {{ cmd | json_encode() }}
+        }
+
+  - id: self_heal_specdraw
+    type: while
+    dependencies: ["init_heal_state"]
+    input_mapping:
+      current_yaml: "{{ nodes.init_heal_state.outputs.current_yaml }}"
+      validation_ok: "{{ nodes.init_heal_state.outputs.validation_ok }}"
+      error_count: "{{ nodes.init_heal_state.outputs.error_count }}"
+      warning_count: "{{ nodes.init_heal_state.outputs.warning_count }}"
+      diagnostics: "{{ nodes.init_heal_state.outputs.diagnostics }}"
+      needs_repair: "{{ nodes.init_heal_state.outputs.needs_repair }}"
+      repair_log: "{{ nodes.init_heal_state.outputs.repair_log }}"
+      paper_summary: "{{ nodes.init_heal_state.outputs.paper_summary }}"
+      schema_text: "{{ nodes.init_heal_state.outputs.schema_text }}"
+      model: "{{ nodes.init_heal_state.outputs.model }}"
+      heal_cmd: "{{ nodes.init_heal_state.outputs.heal_cmd }}"
+    parameters:
+      condition: "{{ needs_repair }}"
+      max_iterations: 2
+      do:
+        - id: repair_payload
+          type: template
+          parameters:
+            template: |
+              你是 SpecDraw IR v0.1 确定性几何质检修复专家。
+              下面这份 `.specdraw.yaml` 未通过 `specdraw_validate`（当前 `error_count={{ error_count }}`, `warning_count={{ warning_count }}`）。
+              请**精准逐条修复下方全部 error 与 warning**，同时完整保留论文核心语义，输出可直接通过 `0 error / 0 warn` 校验的完整 YAML（不要加 Markdown 代码围栏）。
+
+              常见诊断精准修复对照：
+              - `IR_SYNTAX_ERROR`：检查 YAML 引号/缩进、`version: "0.1"`，删除所有 schema 外未知字段（严禁 `deny_unknown_fields` 违规）。
+              - `TEXT_OVERFLOW`：加宽对应节点 `span` 或精简 `title`/`subtitle` 字符数（或插入 `\n`）。
+              - `NODE_OVERLAP`：调整同层节点 `col` / `span` 留足 `>= 0.5` 列间距，确保 `col + span <= 11.7`。
+              - `EDGE_THROUGH_NODE` / `ROUTING_FALLBACK`：为报错边指定 `corridor: "left"` / `"right"` / `"top"`，或设置 `from_side` / `to_side`，或增大对应层 `height_weight`（如 `1.25`）。
+              - `LABEL_COLLISION`：缩短冲突边 `label` 至 12 字以内，或增大层 `height_weight` / 拉开节点间距。
+              - `ASPECT_RATIO_OUT_OF_RANGE`：调整 `canvas.width` / `canvas.height`（4 层约 `1440×940`，5 层约 `1440×1040`，3 层可收窄 `width: 1180`）。
+
+              `specdraw_validate` 诊断明细：
+              {{ diagnostics | json_pretty() }}
+
+              待修复的 `.specdraw.yaml`：
+              {{ current_yaml }}
+
+              论文核心拓扑（用于保持技术准确，严禁删丢核心模块）：
+              {{ paper_summary }}
+
+              Schema 参考：
+              {{ schema_text }}
+
+        - id: repair_yaml
+          type: llm
+          dependencies: ["repair_payload"]
+          input_mapping:
+            prompt: "{{ nodes.repair_payload.outputs.output }}"
+          parameters:
+            temperature: 0.15
+            max_tokens: 8192
+            system: "你是严谨的 SpecDraw IR 修复专家。逐条消除诊断列表中的所有 error 与 warning，仅输出合法 JSON。"
+            json_schema:
+              type: object
+              required: [specdraw_yaml, changes_summary]
+              properties:
+                specdraw_yaml: { type: string }
+                changes_summary: { type: string }
+
+        - id: revalidate_params
+          type: template
+          dependencies: ["repair_yaml"]
+          input_mapping:
+            repaired: "{{ nodes.repair_yaml.outputs.output }}"
+          parameters:
+            output_format: json
+            template: |
+              {
+                "tool_params": {"source": {{ repaired.specdraw_yaml | json_encode() }}},
+                "server_command": {{ heal_cmd | json_encode() }}
+              }
+
+        - id: revalidate
+          type: mcp
+          dependencies: ["revalidate_params"]
+          input_mapping:
+            server_command: "{{ nodes.revalidate_params.outputs.server_command }}"
+            tool_params: "{{ nodes.revalidate_params.outputs.tool_params }}"
+          parameters:
+            tool_name: "specdraw_validate"
+            timeout_ms: 15000
+            max_retries: 2
+
+        - id: parse_revalidate
+          type: template
+          dependencies: ["revalidate"]
+          input_mapping:
+            res: "{{ nodes.revalidate.outputs.output }}"
+          parameters:
+            output_format: json
+            template: "{{ res.content.0.text }}"
+
+        - id: pack_heal_state
+          type: template
+          dependencies: ["repair_yaml", "parse_revalidate"]
+          input_mapping:
+            repaired: "{{ nodes.repair_yaml.outputs.output }}"
+            next_ok: "{{ nodes.parse_revalidate.outputs.ok }}"
+            next_errors: "{{ nodes.parse_revalidate.outputs.error_count }}"
+            next_warnings: "{{ nodes.parse_revalidate.outputs.warning_count }}"
+            next_diags: "{{ nodes.parse_revalidate.outputs.diagnostics }}"
+          parameters:
+            output_format: json
+            template: |
+              {
+                "current_yaml": {{ repaired.specdraw_yaml | json_encode() }},
+                "validation_ok": {{ next_ok | json_encode() }},
+                "error_count": {{ next_errors | json_encode() }},
+                "warning_count": {{ next_warnings | json_encode() }},
+                "diagnostics": {{ next_diags | json_encode() }},
+                "needs_repair": {% if not next_ok or next_errors > 0 or next_warnings > 0 %}true{% else %}false{% endif %},
+                "repair_log": [{% for note in repair_log %}{{ note | json_encode() }},{% endfor %}{{ repaired.changes_summary | json_encode() }}]
+              }
+
+  # ── Step 3: Dual-Theme SVG Render via SpecDraw MCP + Drop-In Artifacts ───
+  - id: render_specdraw_params
+    type: template
+    dependencies: ["self_heal_specdraw", "options"]
+    input_mapping:
+      yaml_src: "{{ nodes.self_heal_specdraw.outputs.current_yaml }}"
+      cmd: "{{ nodes.options.outputs.specdraw_cmd }}"
+    parameters:
+      output_format: json
+      template: |
+        {
+          "tool_params": {
+            "source": {{ yaml_src | json_encode() }},
+            "themes": "both",
+            "formats": ["svg"],
+            "include_svg": true
+          },
+          "server_command": {{ cmd | json_encode() }}
+        }
+
+  - id: render_specdraw
+    type: mcp
+    dependencies: ["render_specdraw_params"]
+    input_mapping:
+      server_command: "{{ nodes.render_specdraw_params.outputs.server_command }}"
+      tool_params: "{{ nodes.render_specdraw_params.outputs.tool_params }}"
+    parameters:
+      tool_name: "specdraw_render"
+      timeout_ms: 20000
+      max_retries: 2
+
+  - id: parse_render
+    type: template
+    dependencies: ["render_specdraw"]
+    input_mapping:
+      res: "{{ nodes.render_specdraw.outputs.output }}"
+    parameters:
+      output_format: json
+      template: "{{ res.content.0.text }}"
+
+  - id: extract_svgs
+    type: template
+    dependencies: ["parse_render"]
+    input_mapping:
+      rendered: "{{ nodes.parse_render.outputs.outputs }}"
+    parameters:
+      output_format: json
+      template: |
+        {
+          "light_svg": {{ rendered.0.svg | json_encode() }},
+          "dark_svg": {{ rendered.1.svg | json_encode() }}
+        }
+
+  - id: arch_light_svg
+    type: render_svg
+    dependencies: ["extract_svgs"]
+    input_mapping:
+      svg: "{{ nodes.extract_svgs.outputs.light_svg }}"
+    parameters:
+      format: svg
+
+  - id: arch_dark_svg
+    type: render_svg
+    dependencies: ["extract_svgs"]
+    input_mapping:
+      svg: "{{ nodes.extract_svgs.outputs.dark_svg }}"
+    parameters:
+      format: svg
+
+  - id: arch_specdraw_yaml
+    type: render_markdown
+    dependencies: ["self_heal_specdraw"]
+    input_mapping:
+      markdown: "{{ nodes.self_heal_specdraw.outputs.current_yaml }}"
+    parameters:
+      format: yaml
+
+  # `episode` is referenced optionally via `input_mapping` (not in `dependencies`)
+  # so concurrent scheduling orders `editorial_yaml_text` after `episode` when
+  # `include_podcast: true` and still runs cleanly when `episode` is skipped.
+  - id: editorial_yaml_text
+    type: template
+    dependencies: ["analyze_paper", "options"]
+    input_mapping:
+      analysis: "{{ nodes.analyze_paper.outputs.output }}"
+      want_podcast: "{{ nodes.options.outputs.want_podcast }}"
+      audio_duration: "{{ nodes.episode.outputs.episode_duration }}"
+    parameters:
+      template: |
+        featured: true
+        badge_zh: "旗舰精读"
+        badge_en: "Flagship Pick"
+        editorial_note_zh: {{ analysis.editorial_note_zh | json_encode() }}
+        editorial_note_en: {{ analysis.editorial_note_en | json_encode() }}
+        diagrams:
+          - id: "arch"
+            title_zh: {{ analysis.diagram_title_zh | json_encode() }}
+            title_en: {{ analysis.diagram_title_en | json_encode() }}
+            caption_zh: {{ analysis.diagram_caption_zh | json_encode() }}
+            caption_en: {{ analysis.diagram_caption_en | json_encode() }}
+            light: "arch.light.svg"
+            dark: "arch.dark.svg"
+            spec: "arch.specdraw.yaml"
+            produced_by: "SpecDraw"
+            produced_url: "https://github.com/specdraw/specdraw"
+        {% if want_podcast %}{% set clean_id = analysis.paper_id | trim | lower | replace(from="arxiv:", to="") | replace(from=".", to="-") | replace(from="/", to="-") | replace(from=" ", to="-") %}{% if clean_id != "" %}{% set pod_slug = "paper-" ~ clean_id %}{% else %}{% set pod_slug = "paper-" ~ analysis.paper_slug %}{% endif %}audio:
+          title_zh: {{ analysis.audio_title_zh | json_encode() }}
+          title_en: {{ analysis.audio_title_en | json_encode() }}
+          podcast_slug: {{ pod_slug | json_encode() }}
+        {% if audio_duration is defined and audio_duration %}  duration: {{ audio_duration | json_encode() }}
+        {% endif %}  lang: "zh"
+          produced_by: "Yanshi"
+        {% endif %}
+
+  - id: editorial_yaml
+    type: render_markdown
+    dependencies: ["editorial_yaml_text"]
+    input_mapping:
+      markdown: "{{ nodes.editorial_yaml_text.outputs.output }}"
+    parameters:
+      format: yaml
+
+  - id: episode_yaml_text
+    type: template
+    dependencies: ["analyze_paper", "podcast_polished", "episode", "options"]
+    run_if: "{{ nodes.options.outputs.want_podcast }}"
+    input_mapping:
+      analysis: "{{ nodes.analyze_paper.outputs.output }}"
+      audio_duration: "{{ nodes.episode.outputs.episode_duration }}"
+    parameters:
+      template: |
+        {% set raw_id = analysis.paper_id | trim | replace(from="arXiv:", to="") | replace(from="arxiv:", to="") %}{% set ep_desc = "基于 arXiv:" ~ raw_id ~ " 精读：" ~ analysis.editorial_note_zh %}{% set ep_link = "/papers/" ~ raw_id %}id: {{ episode_id }}
+        title: {{ analysis.audio_title_zh | json_encode() }}
+        description: {{ ep_desc | json_encode() }}
+        duration: {% if audio_duration is defined and audio_duration %}{{ audio_duration | json_encode() }}{% else %}"00:00"{% endif %}
+        date: {{ publish_date | json_encode() }}
+        audio_url: "audio.mp3"
+        category: "论文精读"
+        tags:
+        {% for tag in analysis.podcast_tags %}  - {{ tag | json_encode() }}
+        {% endfor %}link_url: {{ ep_link | json_encode() }}
+        link_label: "阅读论文精读与双主题架构图 →"
+
+  - id: episode_yaml
+    type: render_markdown
+    dependencies: ["episode_yaml_text"]
+    run_if: "{{ nodes.options.outputs.want_podcast }}"
+    input_mapping:
+      markdown: "{{ nodes.episode_yaml_text.outputs.output }}"
+    parameters:
+      format: yaml
+
+  # ── Step 4 (Optional, Parallel): V3.2 Co-Host Multi-Speaker Podcast MP3 ──
+  - id: podcast_script_prompt
+    type: template
+    dependencies: ["analyze_paper", "source_bundle", "options"]
+    run_if: "{{ nodes.options.outputs.want_podcast }}"
+    input_mapping:
+      analysis: "{{ nodes.analyze_paper.outputs.output }}"
+      supplement: "{{ nodes.source_bundle.outputs.output }}"
+      target_cn_chars: "{{ nodes.options.outputs.target_cn_chars }}"
+      target_en_words: "{{ nodes.options.outputs.target_en_words }}"
+    parameters:
+      template: |
+        你是顶级深度科技播客编剧，擅长写出类似 NotebookLM Deep Dive 那样节奏紧凑、真情实感、高信息密度的双联合主播深度对谈。
+        请严格基于下方论文分析与原文事实，用「{{ language }}」撰写共 {{ acts }} 幕的双人对话初稿（目标总时长约 {{ minutes }} 分钟：中文总计约 {{ target_cn_chars }} 字，英文约 {{ target_en_words }} 词，均匀分配到每一幕）。
+
+        角色定位（双联合主播 Co-Host Duo——两个吃透论文的老工程师平等交锋，严禁写成“记者提问 + 专家答疑”，也严禁写成“把技术博客按奇偶句拆开朗读”）：
+        - `Host`（女声联合主播）：轻快灵动、工程直觉极敏锐、同样吃透论文。每幕必须有 2–3 轮主动抛干货（案例、数据或架构质疑）的陈述轮，`Host` 问句轮次占比严格控制在 35%–50%，严禁连续超过 2 轮发问或出现 4–8 字工具人短问。
+        - `Guest`（男声首席拆解者）：沉稳犀利的一线系统架构师，主拆核心机制、具象类比（`concrete_analogy`）、底层工程巧思（`engineering_tricks`）与冷静批评（`sober_critique`），每幕 1–2 次用 15–35 字短句接住案例或反抛悬念。
+
+        正反对话质感对照（下例为虚构的分布式存储论文片段，仅示范节奏与平等交锋质感，严禁照抄措辞）：
+        - 差（记者纯采访，或像两人在翻 PPT 轮读博客）：
+          Host: 具体到系统架构，这篇论文用了哪些核心设计？
+          Guest: 它用了双层索引，在测试里吞吐量是百分之六十七点七八，延迟十七点一七二三毫秒。
+          Host: 还有吗？
+        - 好（真打断、真半句接龙、双人轮流抛干货、口语松弛、数字讲人话）：
+          Host: 等等，所有节点都能同时写元数据，主备之间不直接锁死成一锅粥吗？
+          Guest: 妙就妙在这，说白了元数据放共享日志就地合并，但每个节点的本地读视图只做末尾追加——
+          Host: 绝不回改旧页！那页缓存的预读流水线完全没被打断。我看他们压测里，小包吞吐直接翻了一倍多，尾延迟还砍了近四成。
+          Guest: 对，但你注意到后面那张崩溃恢复表没有？只要磁盘写满触发全量压缩，这套优势立马吐回去一半。
+
+        三幕推进与编剧铁律：
+        1. **三幕悬念推进**：第 1 幕从日常工程痛点场景代入冷开场，严禁“大家好欢迎收听”，只抛 1 个最锋利的反直觉钩子并用 `concrete_analogy` 立住画面（把详细基准留到第 3 幕验真，不要前 30 秒一次性剧透完）；中间幕围绕“为什么不会乱、底层为什么反而更省/更准”深拆核心机制与 `engineering_tricks`；第 3 幕精选 2–3 组硬核锚点验真后急转入 `sober_critique`（隐藏成本与失效边界），最后自然落到 `closing_question` 留白收尾，严禁学术总结与“感谢收听”。
+        2. **长短交错与半句接龙**：每幕 10–14 轮（3 幕共 32–40 轮），全集 ≤35 字短轮占 25%–40%，严禁 >85 字独白；每幕安排 1–2 处真实「半句接龙」（`——` 悬停由对方自然接完）与口语缓冲（“说白了”“换句话说”），避免长前置定语与 PPT 转场句。
+        3. **听觉数字预算**：每轮最多 1–2 个数字，5 分钟精选 6–10 个核心锚点，口语取整（绝不念三位以上小数或带角分金额），每个数字紧跟具象工程体感。
+        4. **专名注脚与纯听觉卫生**：保留行业公认术语、评测基准与主方法名，首次连续提及一组英文核心原语时附 2 字中文随口注脚；过滤论文自造生僻基线缩写、内部日志编号与源码文件名后缀；禁用视觉谐音梗（如“钞能力”）；每幕给出简练自然的中文 `vocal_direction`。
+
+        关键叙事锚点（务必自然融入对谈）：
+        - 具象类比：{{ analysis.concrete_analogy }}
+        - 收尾开放反思：{{ analysis.closing_question }}
+
+        论文结构化分析（JSON）：
+        {{ analysis | json_encode() }}
+
+        原文补充材料：
+        {{ supplement | truncate(length=28000) }}
+
+  - id: podcast_draft
+    type: llm
+    dependencies: ["podcast_script_prompt", "options"]
+    run_if: "{{ nodes.options.outputs.want_podcast }}"
+    input_mapping:
+      prompt: "{{ nodes.podcast_script_prompt.outputs.output }}"
+      model: "{{ nodes.options.outputs.chat_model }}"
+    parameters:
+      temperature: 0.7
+      max_tokens: 8192
+      system: "你是顶级科技播客双人对话编剧。写出口语自然、高信息密度、零套话、零数值幻觉的对话稿，仅输出合法 JSON。"
+      json_schema:
+        type: object
+        required: [episode_title, acts]
+        properties:
+          episode_title: { type: string }
+          acts:
+            type: array
+            minItems: 2
+            maxItems: 4
+            items:
+              type: object
+              required: [act_number, act_title, vocal_direction, turns]
+              properties:
+                act_number: { type: integer }
+                act_title: { type: string }
+                vocal_direction: { type: string }
+                turns:
+                  type: array
+                  minItems: 4
+                  maxItems: 24
+                  items:
+                    type: object
+                    required: [speaker, text]
+                    properties:
+                      speaker: { type: string, enum: [Host, Guest] }
+                      text: { type: string }
+
+  - id: podcast_sanitize_prompt
+    type: template
+    dependencies: ["podcast_draft", "analyze_paper", "options"]
+    run_if: "{{ nodes.options.outputs.want_podcast }}"
+    input_mapping:
+      draft: "{{ nodes.podcast_draft.outputs.output }}"
+      analysis: "{{ nodes.analyze_paper.outputs.output }}"
+    parameters:
+      template: |
+        你是严苛的科技播客毒舌终审导演兼 TTS 朗读清洗专家。请对下方初稿真正动刀精修，输出可直接送入多说话人 TTS 的终稿（语言：{{ language }}）：
+        1. 砍掉所有 PPT 翻页腔、论文翻译腔与空洞捧哏（“没错”“确实”“好问题”），拆短长前置定语，保留/打磨每幕 1–2 处真实「半句接龙」（`——` 悬停承接），确保 `Host` 问句占 35%–50%、全集 ≤35 字短轮占 25%–40%、单轮 ≤85 字、严格 `Host`/`Guest` 交替。
+        2. 纯听觉卫生与 TTS 安全：禁用视觉同音谐音梗；保留公认专名与论文主方法名并统一缩写拼写，首次连续原语补 2 字中文注脚；清理生僻自造基线名、内部编号与 `.py`/`.rs` 文件名；清除所有 Markdown/LaTeX/引用号/括号舞台提示；中文轮次严禁以长英文专名开头（句首补自然中文引导词）；含 `@` 指标改写防吞读（如 `Union 16`，不写 `Union at 16`），数学符号转自然中文口语，数值忠实于下方锚点。
+        3. `text` 字段严禁包含 `Host:`/`Guest:` 前缀或换行符。
+
+        论文锚点核对：
+        {{ analysis.key_benchmarks | json_encode() }}
+
+        待清洗初稿：
+        {{ draft | json_encode() }}
+
+  - id: podcast_polished
+    type: llm
+    dependencies: ["podcast_sanitize_prompt", "options"]
+    run_if: "{{ nodes.options.outputs.want_podcast }}"
+    input_mapping:
+      prompt: "{{ nodes.podcast_sanitize_prompt.outputs.output }}"
+      model: "{{ nodes.options.outputs.chat_model }}"
+    parameters:
+      temperature: 0.45
+      max_tokens: 8192
+      system: "你是毒舌播客终审导演与 TTS 朗读清洗专家。输出长短交错、活人感强、零 Markdown、零符号乱读、事实精准的口语终稿，仅输出合法 JSON。"
+      json_schema:
+        type: object
+        required: [episode_title, editor_notes, acts]
+        properties:
+          episode_title: { type: string }
+          editor_notes:
+            type: array
+            items: { type: string }
+          acts:
+            type: array
+            minItems: 2
+            maxItems: 4
+            items:
+              type: object
+              required: [act_number, act_title, vocal_direction, turns]
+              properties:
+                act_number: { type: integer }
+                act_title: { type: string }
+                vocal_direction: { type: string }
+                turns:
+                  type: array
+                  minItems: 4
+                  maxItems: 24
+                  items:
+                    type: object
+                    required: [speaker, text]
+                    properties:
+                      speaker: { type: string, enum: [Host, Guest] }
+                      text: { type: string }
+
+  - id: podcast_act_payloads
+    type: template
+    dependencies: ["podcast_polished", "options"]
+    run_if: "{{ nodes.options.outputs.want_podcast }}"
+    input_mapping:
+      final_script: "{{ nodes.podcast_polished.outputs.output }}"
+    parameters:
+      output_format: json
+      template: |
+        {% set nl = "
+        " %}{"items": [{% for act in final_script.acts %}{% set_global act_lines = "" %}{% for t in act.turns %}{% set clean_line = t.text | replace(from=nl, to=" ") | replace(from="\n", to=" ") | trim %}{% if clean_line != "" %}{% if act_lines != "" %}{% set_global act_lines = act_lines ~ nl %}{% endif %}{% set_global act_lines = act_lines ~ t.speaker ~ ": " ~ clean_line %}{% endif %}{% endfor %}{"act_number": {{ act.act_number }}, "act_title": {{ act.act_title | json_encode() }}, "model": {{ tts_model | json_encode() }}, "instructions": {{ act.vocal_direction | json_encode() }}, "speakers": [{"speaker": "Host", "voice": {{ host_voice | json_encode() }}}, {"speaker": "Guest", "voice": {{ guest_voice | json_encode() }}}], "script": {{ act_lines | json_encode() }}}{% if not loop.last %},{% endif %}{% endfor %}]}
+
+  - id: podcast_voice_acts
+    type: map
+    dependencies: ["podcast_act_payloads", "options"]
+    run_if: "{{ nodes.options.outputs.want_podcast }}"
+    input_mapping:
+      input_list: "{{ nodes.podcast_act_payloads.outputs.items }}"
+    parameters:
+      parallel: true
+      max_concurrent: 3
+      template:
+        - id: say
+          type: tts
+          input_mapping:
+            input_template: "{{ item.script }}"
+            model: "{{ item.model }}"
+            speakers: "{{ item.speakers }}"
+            instructions: "{{ item.instructions }}"
+
+  - id: podcast_clips
+    type: template
+    dependencies: ["podcast_voice_acts", "options"]
+    run_if: "{{ nodes.options.outputs.want_podcast }}"
+    input_mapping:
+      voiced: "{{ nodes.podcast_voice_acts.outputs.results }}"
+    parameters:
+      output_format: json
+      template: |
+        {"paths": [{% for r in voiced %}{{ r.say.Ok.say_output.path | json_encode() }}{% if not loop.last %},{% endif %}{% endfor %}]}
+
+  - id: episode
+    type: render_audio
+    dependencies: ["podcast_clips", "options"]
+    run_if: "{{ nodes.options.outputs.want_podcast }}"
+    input_mapping:
+      clips: "{{ nodes.podcast_clips.outputs.paths }}"
+    parameters:
+      format: mp3
+
+  # ── Step 5: Deliverable Assembly ─────────────────────────────────────────
+  - id: deliverable
+    type: template
+    dependencies:
+      - analyze_paper
+      - self_heal_specdraw
+      - parse_render
+      - arch_light_svg
+      - arch_dark_svg
+      - arch_specdraw_yaml
+      - editorial_yaml
+    input_mapping:
+      analysis: "{{ nodes.analyze_paper.outputs.output }}"
+      heal_ok: "{{ nodes.self_heal_specdraw.outputs.validation_ok }}"
+      heal_errors: "{{ nodes.self_heal_specdraw.outputs.error_count }}"
+      heal_warnings: "{{ nodes.self_heal_specdraw.outputs.warning_count }}"
+      heal_iters: "{{ nodes.self_heal_specdraw.outputs.iterations_used }}"
+      heal_exhausted: "{{ nodes.self_heal_specdraw.outputs.exhausted }}"
+      heal_log: "{{ nodes.self_heal_specdraw.outputs.repair_log }}"
+      render_ok: "{{ nodes.parse_render.outputs.ok }}"
+      light_svg_file: "{{ nodes.arch_light_svg.outputs.arch_light_svg_output }}"
+      dark_svg_file: "{{ nodes.arch_dark_svg.outputs.arch_dark_svg_output }}"
+      spec_yaml_file: "{{ nodes.arch_specdraw_yaml.outputs.arch_specdraw_yaml_output }}"
+      editorial_file: "{{ nodes.editorial_yaml.outputs.editorial_yaml_output }}"
+      episode_yaml_file: "{{ nodes.episode_yaml.outputs.episode_yaml_output }}"
+      mp3_file: "{{ nodes.episode.outputs.episode_output }}"
+      mp3_lufs: "{{ nodes.episode.outputs.episode_lufs }}"
+      mp3_duration: "{{ nodes.episode.outputs.episode_duration }}"
+      mp3_seconds: "{{ nodes.episode.outputs.episode_seconds }}"
+    parameters:
+      output_format: json
+      template: |
+        {% set clean_id = analysis.paper_id | trim | lower | replace(from="arxiv:", to="") | replace(from=".", to="-") | replace(from="/", to="-") | replace(from=" ", to="-") %}{% if clean_id != "" %}{% set pod_slug = "paper-" ~ clean_id %}{% else %}{% set pod_slug = "paper-" ~ analysis.paper_slug %}{% endif %}{"deliverable": {
+          "kind": "report",
+          "title": {{ analysis.diagram_title_zh | json_encode() }},
+          "content": {
+            "paper_id": {{ analysis.paper_id | json_encode() }},
+            "paper_label": {{ analysis.paper_label | json_encode() }},
+            "paper_title": {{ analysis.paper_title | json_encode() }},
+            "editorial_note_zh": {{ analysis.editorial_note_zh | json_encode() }},
+            "editorial_note_en": {{ analysis.editorial_note_en | json_encode() }},
+            "figure_visual_notes": {{ analysis.figure_visual_notes | json_encode() }},
+            "specdraw_validation": {
+              "ok": {{ heal_ok | json_encode() }},
+              "render_ok": {{ render_ok | json_encode() }},
+              "error_count": {{ heal_errors | json_encode() }},
+              "warning_count": {{ heal_warnings | json_encode() }},
+              "repair_iterations": {{ heal_iters | json_encode() }},
+              "exhausted": {{ heal_exhausted | json_encode() }},
+              "repair_log": {{ heal_log | json_encode() }}
+            },
+            "drop_in_files": {
+              "arch.light.svg": {{ light_svg_file | json_encode() }},
+              "arch.dark.svg": {{ dark_svg_file | json_encode() }},
+              "arch.specdraw.yaml": {{ spec_yaml_file | json_encode() }},
+              "editorial.yaml": {{ editorial_file | json_encode() }}{% if mp3_file is defined and mp3_file %},
+              "podcast_slug": {{ pod_slug | json_encode() }},
+              "episode.yaml": {{ episode_yaml_file | json_encode() }},
+              "audio.mp3": {{ mp3_file | json_encode() }},
+              "audio_lufs": {{ mp3_lufs | json_encode() }},
+              "audio_duration": {{ mp3_duration | json_encode() }},
+              "audio_seconds": {{ mp3_seconds | json_encode() }}{% endif %}
+            }
+          },
+          "citations": [{% for b in analysis.key_benchmarks %}{% set q = b.metric ~ ": " ~ b.value ~ " (" ~ b.baseline_comparison ~ ") [" ~ b.source_locator ~ "]" %}{"source_id": {% if arxiv_url != "" %}{{ arxiv_url | json_encode() }}{% elif pdf_source != "" %}{{ pdf_source | json_encode() }}{% else %}"paper_text"{% endif %}, "chunk_id": "", "quote": {{ q | truncate(length=300) | json_encode() }}}{% if not loop.last %},{% endif %}{% endfor %}],
+          "files": [
+            {"node_id": "arch_light_svg", "name": {{ light_svg_file | split(pat="/") | last | json_encode() }}, "mime_type": "image/svg+xml", "role": "primary"},
+            {"node_id": "arch_dark_svg", "name": {{ dark_svg_file | split(pat="/") | last | json_encode() }}, "mime_type": "image/svg+xml", "role": "asset"},
+            {"node_id": "arch_specdraw_yaml", "name": {{ spec_yaml_file | split(pat="/") | last | json_encode() }}, "mime_type": "text/yaml", "role": "asset"},
+            {"node_id": "editorial_yaml", "name": {{ editorial_file | split(pat="/") | last | json_encode() }}, "mime_type": "text/yaml", "role": "asset"}{% if episode_yaml_file is defined and episode_yaml_file %},
+            {"node_id": "episode_yaml", "name": {{ episode_yaml_file | split(pat="/") | last | json_encode() }}, "mime_type": "text/yaml", "role": "asset"}{% endif %}{% if mp3_file is defined and mp3_file %},
+            {"node_id": "episode", "name": {{ mp3_file | split(pat="/") | last | json_encode() }}, "mime_type": "audio/mpeg", "role": "primary"}{% endif %}
+          ]
+        }}

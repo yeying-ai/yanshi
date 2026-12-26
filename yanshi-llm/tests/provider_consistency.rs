@@ -2411,3 +2411,63 @@ async fn cross_provider_tool_choice_specific_tool_is_honored_by_every_provider()
     );
   }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn google_inline_pdf_document_wire_format() {
+  use yanshi_llm::multimodal::MultimodalMessage;
+
+  let (base_url, captured) = spawn_mock_server(200, GOOGLE_SUCCESS.to_string()).await;
+  let provider =
+    GoogleProvider::with_client(no_proxy_client(), "test-key", Some(base_url)).expect("provider");
+
+  let message = MultimodalMessage::user()
+    .add_text("Summarize Figure 1 from this PDF")
+    .add_document_data("JVBERi0xLjQK", "application/pdf")
+    .build()
+    .to_openai_format();
+
+  let request = ProviderRequest {
+    model: "gemini-4-hydrogen".to_string(),
+    messages: vec![message],
+    stream: false,
+    parameters: HashMap::new(),
+    tools: None,
+    tool_choice: None,
+    thinking: None,
+    response_format: Some(ResponseFormat::JsonSchema {
+      name: "paper_analysis".to_string(),
+      schema: json!({
+        "type": "object",
+        "properties": {"summary": {"type": "string"}},
+        "required": ["summary"]
+      }),
+      strict: Some(true),
+    }),
+  };
+
+  let response = provider.execute(&request).await.expect("google pdf ok");
+  assert_text(&response.content, "ok");
+
+  let raw_http = captured
+    .lock()
+    .await
+    .clone()
+    .expect("mock server captured HTTP request");
+  let (_, body_str) = raw_http
+    .split_once("\r\n\r\n")
+    .expect("HTTP request contains body");
+  let body: serde_json::Value = serde_json::from_str(body_str).expect("valid JSON body");
+  let parts = body["contents"][0]["parts"].as_array().expect("parts");
+  assert_eq!(parts.len(), 2);
+  assert_eq!(parts[0]["text"], "Summarize Figure 1 from this PDF");
+  assert_eq!(parts[1]["inline_data"]["mime_type"], "application/pdf");
+  assert_eq!(parts[1]["inline_data"]["data"], "JVBERi0xLjQK");
+  assert_eq!(
+    body["generationConfig"]["responseMimeType"],
+    "application/json"
+  );
+  assert_eq!(
+    body["generationConfig"]["thinkingConfig"]["thinkingLevel"],
+    "LOW"
+  );
+}

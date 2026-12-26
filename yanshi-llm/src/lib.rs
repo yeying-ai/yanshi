@@ -110,7 +110,7 @@ pub use model_types::{InputType, ModelCapabilities, ModelType, OutputType};
 pub use multimodal::{ImageData, ImageUrl, MessageContent, MultimodalMessage};
 pub use providers::modality::{
   AsrProvider, AsrRequest, AsrResponse, GeneratedImage, GeneratedVideo, Image2ImageProvider,
-  Image2ImageRequest, ImageEditProvider, ImageEditRequest, ImageGenerationResponse,
+  Image2ImageRequest, ImageEditProvider, ImageEditRequest, ImageGenerationResponse, SpeakerVoice,
   Text2ImageProvider, Text2ImageRequest, Text2VideoProvider, Text2VideoRequest, TtsProvider,
   TtsRequest, TtsResponse, VideoGenerationResponse, VideoGenerationStatus, VideoGenerationTask,
   VideoInputImage,

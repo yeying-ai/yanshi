@@ -40,12 +40,33 @@ models:
   gemini-2.5-flash-preview-tts:
     per_1k_input_chars: 0.00060
     per_output_second: 0.00040
+  gemini-2.5-flash-tts:
+    per_1k_input_chars: 0.00060
+    per_output_second: 0.00040
   gemini-2.5-pro-preview-tts:
+    per_1k_input_chars: 0.00120
+    per_output_second: 0.00080
+  gemini-2.5-pro-tts:
     per_1k_input_chars: 0.00120
     per_output_second: 0.00080
   gemini-3.1-flash-tts-preview:
     per_1k_input_chars: 0.00060
     per_output_second: 0.00040
+  gemini-3.5-flash:
+    input_per_1k: 0.00030
+    output_per_1k: 0.00250
+  gemini-3.8-flash:
+    input_per_1k: 0.00075
+    output_per_1k: 0.00375
+  gemini-4-hydrogen:
+    input_per_1k: 0.00150
+    output_per_1k: 0.00750
+  gemini-3.8-flash-lite-tts:
+    per_1k_input_chars: 0.00050
+    per_output_second: 0.00040
+  gemini-3.8-flash-tts:
+    per_1k_input_chars: 0.00100
+    per_output_second: 0.00060
   gemini-2.5-pro:
     input_per_1k: 0.00125
     output_per_1k: 0.01000

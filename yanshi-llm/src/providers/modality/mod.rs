@@ -48,7 +48,7 @@ pub use text_to_video::{
   GeneratedVideo, Text2VideoProvider, Text2VideoRequest, VideoGenerationResponse,
   VideoGenerationStatus, VideoGenerationTask, VideoInputImage,
 };
-pub use tts::{TtsProvider, TtsRequest, TtsResponse};
+pub use tts::{SpeakerVoice, TtsProvider, TtsRequest, TtsResponse};
 
 use serde::{Deserialize, Serialize};
 

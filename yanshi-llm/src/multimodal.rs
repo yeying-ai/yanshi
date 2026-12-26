@@ -24,9 +24,9 @@ use std::collections::HashMap;
 
 /// Content types that can be included in multimodal messages.
 ///
-/// `Document*` and `Video*` are provider-restricted today: only Anthropic
-/// translates `Document*` (PDF) content, and only Google translates `Video*`
-/// content (see `providers::anthropic::openai_content_to_anthropic_content`
+/// `Document*` and `Video*` are provider-restricted today: Anthropic and
+/// Google translate `Document*` (PDF) content, and Google translates
+/// `Video*` content (see `providers::anthropic::openai_content_to_anthropic_content`
 /// and `providers::google::openai_content_to_gemini_parts`). Sending either
 /// to a model whose registry `accepts:` doesn't declare that modality fails
 /// at `validate_request` time with `LLMError::InvalidModelConfig`, before a
@@ -40,9 +40,9 @@ pub enum MessageContent {
   ImageUrl { image_url: ImageUrl },
   /// Base64 encoded image
   ImageData { image_data: ImageData },
-  /// PDF/document from a URL (Anthropic only)
+  /// PDF/document from a URL (Anthropic and Google)
   DocumentUrl { document_url: DocumentUrl },
-  /// Base64 encoded PDF/document (Anthropic only)
+  /// Base64 encoded PDF/document (Anthropic and Google)
   DocumentData { document_data: DocumentData },
   /// Video from a URL, including YouTube links (Google only)
   VideoUrl { video_url: VideoUrl },
@@ -151,14 +151,14 @@ impl MessageContent {
     }
   }
 
-  /// Create PDF/document URL content (Anthropic only — see [`MessageContent`] docs)
+  /// Create PDF/document URL content (Anthropic and Google — see [`MessageContent`] docs)
   pub fn document_url<S: Into<String>>(url: S) -> Self {
     Self::DocumentUrl {
       document_url: DocumentUrl { url: url.into() },
     }
   }
 
-  /// Create base64 PDF/document content (Anthropic only)
+  /// Create base64 PDF/document content (Anthropic and Google)
   pub fn document_data<S: Into<String>>(data: S, media_type: S) -> Self {
     Self::DocumentData {
       document_data: DocumentData {
@@ -281,7 +281,7 @@ impl MultimodalMessage {
     self.content.iter().any(|c| c.is_image())
   }
 
-  /// Check if message contains a PDF/document (Anthropic only — see
+  /// Check if message contains a PDF/document (Anthropic and Google — see
   /// [`MessageContent`] docs)
   pub fn has_document(&self) -> bool {
     self.content.iter().any(|c| c.is_document())
@@ -454,13 +454,13 @@ impl MultimodalMessageBuilder {
     self
   }
 
-  /// Add PDF/document from a URL (Anthropic only — see [`MessageContent`] docs)
+  /// Add PDF/document from a URL (Anthropic and Google — see [`MessageContent`] docs)
   pub fn add_document_url<S: Into<String>>(mut self, url: S) -> Self {
     self.content.push(MessageContent::document_url(url));
     self
   }
 
-  /// Add base64 PDF/document data (Anthropic only)
+  /// Add base64 PDF/document data (Anthropic and Google)
   pub fn add_document_data<S: Into<String>>(mut self, data: S, media_type: S) -> Self {
     self
       .content

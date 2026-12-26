@@ -175,6 +175,154 @@ pub async fn load_data_uri_from_input_or_value(
   load_data_uri_from_flow_value(value, key).await
 }
 
+fn validate_pdf_header(label: &str, bytes: &[u8]) -> Result<(), YanshiError> {
+  if bytes.len() > MAX_REMOTE_MEDIA_BYTES {
+    return Err(YanshiError::NodeInputError {
+      message: format!(
+        "PDF source '{}' ({} bytes) exceeds {} MiB limit",
+        label,
+        bytes.len(),
+        MAX_REMOTE_MEDIA_BYTES / (1024 * 1024)
+      ),
+    });
+  }
+  let window = &bytes[..bytes.len().min(1024)];
+  if window.windows(5).any(|w| w == b"%PDF-") {
+    Ok(())
+  } else {
+    let preview: String = String::from_utf8_lossy(&bytes[..bytes.len().min(96)])
+      .chars()
+      .take(64)
+      .collect();
+    Err(YanshiError::NodeInputError {
+      message: format!(
+        "PDF source '{}' is not a valid PDF (missing '%PDF-' header; starts with {preview:?})",
+        label
+      ),
+    })
+  }
+}
+
+async fn read_local_pdf_bytes(path: &std::path::Path, label: &str) -> Result<Vec<u8>, YanshiError> {
+  let resolved = resolve_local_media_path(path)?;
+  let meta = tokio::fs::metadata(&resolved)
+    .await
+    .map_err(|e| YanshiError::NodeInputError {
+      message: format!("Failed to stat PDF '{}' at {:?}: {}", label, path, e),
+    })?;
+  if meta.len() > MAX_REMOTE_MEDIA_BYTES as u64 {
+    return Err(YanshiError::NodeInputError {
+      message: format!(
+        "PDF '{}' ({} bytes) exceeds {} MiB limit",
+        label,
+        meta.len(),
+        MAX_REMOTE_MEDIA_BYTES / (1024 * 1024)
+      ),
+    });
+  }
+  tokio::fs::read(&resolved)
+    .await
+    .map_err(|e| YanshiError::NodeInputError {
+      message: format!("Failed to read PDF '{}' at {:?}: {}", label, path, e),
+    })
+}
+
+async fn load_pdf_data_uri_from_str(source: &str, label: &str) -> Result<String, YanshiError> {
+  let trimmed = source.trim();
+  if trimmed.is_empty() {
+    return Err(YanshiError::NodeInputError {
+      message: format!("PDF source '{}' must not be empty", label),
+    });
+  }
+  let bytes = if trimmed.starts_with("data:") {
+    let (_, payload) = trimmed
+      .split_once(',')
+      .ok_or_else(|| YanshiError::NodeInputError {
+        message: format!("PDF source '{}': malformed data URI (missing ',')", label),
+      })?;
+    let clean: String = payload.chars().filter(|c| !c.is_whitespace()).collect();
+    STANDARD
+      .decode(clean)
+      .map_err(|e| YanshiError::NodeInputError {
+        message: format!("PDF source '{}': invalid base64 payload: {}", label, e),
+      })?
+  } else if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+    let normalized = crate::nodes::pdf_extract::normalize_pdf_url(trimmed);
+    let (body, _) = fetch_remote_media(&normalized).await?;
+    body
+  } else {
+    read_local_pdf_bytes(std::path::Path::new(trimmed), label).await?
+  };
+  validate_pdf_header(label, &bytes)?;
+  Ok(format!(
+    "data:application/pdf;base64,{}",
+    STANDARD.encode(bytes)
+  ))
+}
+
+/// Load a PDF document from a workflow `FlowValue` (local path, `FlowValue::File`,
+/// `http(s)://` URL with arXiv/OpenReview normalization, `data:application/pdf;base64,...`,
+/// `{path/url}` object, or indirect input key), enforce SSRF / gateway path confinement,
+/// validate the `%PDF-` header and size ceiling, and return a canonical
+/// `data:application/pdf;base64,...` URI for multimodal LLM providers.
+pub async fn load_pdf_data_uri(
+  value: &FlowValue,
+  key: &str,
+  inputs: &yanshi_core::async_node::AsyncNodeInputs,
+) -> Result<String, YanshiError> {
+  if let FlowValue::Json(Value::String(s)) = value {
+    let trimmed = s.trim();
+    if !trimmed.is_empty()
+      && trimmed != key
+      && let Some(indirect) = inputs.get(trimmed)
+    {
+      return Box::pin(load_pdf_data_uri(indirect, trimmed, inputs)).await;
+    }
+  }
+  match value {
+    FlowValue::Json(Value::String(s)) => load_pdf_data_uri_from_str(s, key).await,
+    FlowValue::File { path, .. } => {
+      let bytes = read_local_pdf_bytes(path, key).await?;
+      validate_pdf_header(key, &bytes)?;
+      Ok(format!(
+        "data:application/pdf;base64,{}",
+        STANDARD.encode(bytes)
+      ))
+    }
+    FlowValue::Url { url, .. } => load_pdf_data_uri_from_str(url, key).await,
+    FlowValue::Json(Value::Object(obj)) => {
+      if let Some(path_str) = obj
+        .get("path")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+      {
+        let bytes = read_local_pdf_bytes(std::path::Path::new(path_str.trim()), key).await?;
+        validate_pdf_header(key, &bytes)?;
+        return Ok(format!(
+          "data:application/pdf;base64,{}",
+          STANDARD.encode(bytes)
+        ));
+      }
+      if let Some(url_str) = obj
+        .get("url")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+      {
+        return load_pdf_data_uri_from_str(url_str, key).await;
+      }
+      Err(YanshiError::NodeInputError {
+        message: format!(
+          "Unsupported JSON object for PDF source '{}': expected 'path' or 'url' field",
+          key
+        ),
+      })
+    }
+    _ => Err(YanshiError::NodeInputError {
+      message: format!("Unsupported FlowValue type for PDF source '{}'", key),
+    }),
+  }
+}
+
 pub async fn load_bytes_from_source(
   source: &str,
   inputs: &yanshi_core::async_node::AsyncNodeInputs,
@@ -308,5 +456,66 @@ mod tests {
       }),
     )
     .await;
+  }
+
+  #[tokio::test]
+  async fn load_pdf_data_uri_validates_magic_header_and_blocks_ssrf() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let valid_pdf = dir.path().join("paper.pdf");
+    let fake_pdf = dir.path().join("not_a_pdf.pdf");
+    tokio::fs::write(&valid_pdf, b"%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF\n")
+      .await
+      .expect("write valid pdf");
+    tokio::fs::write(&fake_pdf, b"<html>not a pdf</html>")
+      .await
+      .expect("write fake pdf");
+
+    let inputs = AsyncNodeInputs::new();
+    let uri = load_pdf_data_uri(
+      &FlowValue::File {
+        path: valid_pdf,
+        mime_type: Some("application/pdf".to_string()),
+      },
+      "document_source",
+      &inputs,
+    )
+    .await
+    .expect("valid local PDF loads");
+    assert!(uri.starts_with("data:application/pdf;base64,JVBERi0"));
+
+    let bad_magic = load_pdf_data_uri(
+      &FlowValue::Json(json!(fake_pdf.to_string_lossy())),
+      "document_source",
+      &inputs,
+    )
+    .await
+    .expect_err("non-PDF bytes must fail fast");
+    assert!(bad_magic.to_string().contains("%PDF-"));
+
+    let bad_uri = load_pdf_data_uri(
+      &FlowValue::Json(json!("data:application/pdf;base64,!!!not-b64!!!")),
+      "document_source",
+      &inputs,
+    )
+    .await
+    .expect_err("invalid base64 data URI must fail fast");
+    assert!(bad_uri.to_string().contains("invalid base64"));
+
+    let ssrf = load_pdf_data_uri(
+      &FlowValue::Json(json!("http://127.0.0.1:9/paper.pdf")),
+      "document_source",
+      &inputs,
+    )
+    .await
+    .expect_err("loopback PDF URL must be blocked by SSRF policy");
+    let msg = ssrf.to_string().to_ascii_lowercase();
+    assert!(
+      msg.contains("private")
+        || msg.contains("loopback")
+        || msg.contains("blocked")
+        || msg.contains("denied")
+        || msg.contains("ssrf"),
+      "expected SSRF policy rejection, got: {ssrf}"
+    );
   }
 }
