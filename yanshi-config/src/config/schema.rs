@@ -508,6 +508,7 @@ fn specs_for_node_type(node_type: &str) -> Option<Vec<ParamSpec>> {
       ParamSpec::optional("temperature", ParamType::Number),
       ParamSpec::optional("max_tokens", ParamType::Integer),
       ParamSpec::optional("json_schema", ParamType::Any),
+      ParamSpec::optional("document_source", ParamType::Any),
     ]),
     "skill_agent" => Some(vec![
       ParamSpec::required_input("skill", ParamType::String),
@@ -799,7 +800,7 @@ fn specs_for_node_type(node_type: &str) -> Option<Vec<ParamSpec>> {
       ParamSpec::optional("input_list", ParamType::Sequence),
     ]),
     "mcp" if cfg!(feature = "mcp") => Some(vec![
-      ParamSpec::required("server_command", ParamType::SequenceOfStrings),
+      ParamSpec::required_input("server_command", ParamType::SequenceOfStrings),
       ParamSpec::required("tool_name", ParamType::String),
       ParamSpec::optional("tool_params", ParamType::Object),
       ParamSpec::optional("timeout_ms", ParamType::Integer),

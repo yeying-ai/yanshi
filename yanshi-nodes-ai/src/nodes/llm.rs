@@ -6,8 +6,8 @@ use yanshi_core::{
   error::YanshiError,
   value::FlowValue,
 };
-use yanshi_llm::{Yanshi, providers::ContentBlock};
-use yanshi_nodes::common::artifacts;
+use yanshi_llm::{MultimodalMessage, Yanshi, providers::ContentBlock};
+use yanshi_nodes::common::{artifacts, utils::load_pdf_data_uri};
 
 /// A chat-model call. `output` is the reply's text (or its parsed JSON
 /// under `json_schema`); a reply that also carries images (Y6.6, e.g. a
@@ -68,7 +68,22 @@ impl AsyncNode for LlmNode {
       ),
       None => prompt.to_string(),
     };
-    let mut request = Yanshi::model(&model_name).prompt(&effective_prompt);
+    let document_uri = match inputs.get("document_source") {
+      None | Some(FlowValue::Json(Value::Null)) => None,
+      Some(FlowValue::Json(Value::String(s))) if s.trim().is_empty() => None,
+      Some(val) => Some(load_pdf_data_uri(val, "document_source", inputs).await?),
+    };
+
+    let mut request = match document_uri {
+      Some(uri) => {
+        let user_message = MultimodalMessage::user()
+          .add_text(&effective_prompt)
+          .add_document_url(uri)
+          .build();
+        Yanshi::model(&model_name).multimodal_prompt(user_message)
+      }
+      None => Yanshi::model(&model_name).prompt(&effective_prompt),
+    };
 
     if let Some(sys) = system {
       request = request.system(sys);
@@ -287,5 +302,29 @@ mod tests {
       json!({"k": "v"})
     );
     assert!(parse_json_reply("not json").is_err());
+  }
+
+  #[tokio::test]
+  async fn llm_node_rejects_non_pdf_document_source_before_model_call() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let bogus = dir.path().join("not_a_pdf.txt");
+    tokio::fs::write(&bogus, b"plain text, not pdf")
+      .await
+      .expect("write");
+
+    let node = LlmNode::with_id("pdf_reader");
+    let mut inputs = AsyncNodeInputs::new();
+    inputs.insert("prompt".to_string(), FlowValue::Json(json!("Analyze")));
+    inputs.insert("model".to_string(), FlowValue::Json(json!("mock-model")));
+    inputs.insert(
+      "document_source".to_string(),
+      FlowValue::Json(json!(bogus.to_string_lossy())),
+    );
+
+    let err = node
+      .execute(&inputs)
+      .await
+      .expect_err("non-PDF document_source must fail fast");
+    assert!(err.to_string().contains("%PDF-"), "unexpected error: {err}");
   }
 }

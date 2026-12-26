@@ -421,10 +421,12 @@ impl AsyncNode for RenderMarkdownNode {
         "text/html",
       ),
       "md" => (markdown.into_bytes(), "text/markdown"),
+      "yaml" | "yml" => (markdown.into_bytes(), "text/yaml"),
+      "txt" => (markdown.into_bytes(), "text/plain"),
       other => {
         return Err(input_error(
           &self.id,
-          format!("unknown format '{other}': expected 'html' or 'md'"),
+          format!("unknown format '{other}': expected 'html', 'md', 'yaml', or 'txt'"),
         ));
       }
     };

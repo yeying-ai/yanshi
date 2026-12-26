@@ -222,12 +222,13 @@ fn google_json_thinking_guard(model: &str) -> Option<Value> {
 /// Convert an OpenAI-shaped `content` field (string, or an array of typed
 /// parts) into a Gemini `parts` array.
 ///
-/// Supported part types: `text`, `image_url`, and `video_url` (P-LLM2.4
-/// follow-up — Gemini's `generateContent` accepts video the same way it
-/// accepts images: `inline_data` for base64, `file_data` for a remote
+/// Supported part types: `text`, `image_url`, `document_url` (AK3 — native
+/// inline PDF via `inline_data` or remote URI via `file_data`), and `video_url`
+/// (P-LLM2.4 follow-up — Gemini's `generateContent` accepts video the same way
+/// it accepts images: `inline_data` for base64, `file_data` for a remote
 /// reference, including YouTube links passed directly without the Files
-/// API). An `image_url` value can be either a string or an object
-/// `{ "url": "..." }`; a `video_url` value is always an object
+/// API). An `image_url` or `document_url` value can be either a string or an
+/// object `{ "url": "..." }`; a `video_url` value is always an object
 /// `{ "url": "...", "media_type": "..." }` (`media_type` optional — see
 /// [`crate::multimodal::VideoUrl`]). Data URLs of the form
 /// `data:<mime>;base64,<payload>` are decoded into Gemini's `inline_data`
@@ -281,6 +282,37 @@ pub(crate) fn openai_content_to_gemini_parts(content: &Value) -> Vec<Value> {
           parts.push(json!({
             "file_data": {
               "mime_type": "image/jpeg",
+              "file_uri": url,
+            }
+          }));
+        }
+      }
+      // AK3: native PDF/document input. `MultimodalMessage::to_openai_format`
+      // collapses `DocumentData` (base64) into `document_url` with a `data:`
+      // URI, mirroring `image_url`/`video_url`.
+      "document_url" => {
+        let url = obj
+          .get("document_url")
+          .and_then(|v| match v {
+            Value::String(s) => Some(s.as_str()),
+            Value::Object(map) => map.get("url").and_then(Value::as_str),
+            _ => None,
+          })
+          .unwrap_or("");
+        if url.is_empty() {
+          continue;
+        }
+        if let Some((mime_type, data)) = super::parse_data_url(url) {
+          parts.push(json!({
+            "inline_data": {
+              "mime_type": mime_type,
+              "data": data,
+            }
+          }));
+        } else {
+          parts.push(json!({
+            "file_data": {
+              "mime_type": "application/pdf",
               "file_uri": url,
             }
           }));
@@ -1641,6 +1673,80 @@ mod tests {
       "https://www.youtube.com/watch?v=9hE5-98ZeCg"
     );
     assert!(parts[1]["file_data"].get("mime_type").is_none());
+  }
+
+  #[test]
+  fn openai_content_to_gemini_parts_handles_base64_pdf_data_url() {
+    let content = json!([
+      {"type": "text", "text": "analyze figures"},
+      {
+        "type": "document_url",
+        "document_url": {"url": "data:application/pdf;base64,JVBERi0xLjQ="}
+      }
+    ]);
+    let parts = openai_content_to_gemini_parts(&content);
+    assert_eq!(parts.len(), 2);
+    assert_eq!(parts[0], json!({"text": "analyze figures"}));
+    assert_eq!(
+      parts[1],
+      json!({
+        "inline_data": {
+          "mime_type": "application/pdf",
+          "data": "JVBERi0xLjQ=",
+        }
+      })
+    );
+  }
+
+  #[test]
+  fn openai_content_to_gemini_parts_handles_remote_pdf_url() {
+    let content = json!([
+      {
+        "type": "document_url",
+        "document_url": {"url": "https://arxiv.org/pdf/2612.34628.pdf"}
+      }
+    ]);
+    let parts = openai_content_to_gemini_parts(&content);
+    assert_eq!(parts.len(), 1);
+    assert_eq!(
+      parts[0],
+      json!({
+        "file_data": {
+          "mime_type": "application/pdf",
+          "file_uri": "https://arxiv.org/pdf/2612.34628.pdf",
+        }
+      })
+    );
+  }
+
+  #[test]
+  fn build_request_body_routes_multimodal_document_to_inline_data() {
+    use crate::multimodal::MultimodalMessage;
+
+    let provider = GoogleProvider::new("test-key", None).unwrap();
+    let message = MultimodalMessage::user()
+      .add_text("extract diagram topology")
+      .add_document_data("JVBERi0xLjQ=", "application/pdf")
+      .build()
+      .to_openai_format();
+
+    let request = ProviderRequest {
+      model: "gemini-4-hydrogen".to_string(),
+      messages: vec![message],
+      stream: false,
+      parameters: std::collections::HashMap::new(),
+      tools: None,
+      tool_choice: None,
+      thinking: None,
+      response_format: None,
+    };
+
+    let body = provider.build_request_body(&request);
+    let parts = body["contents"][0]["parts"].as_array().expect("parts");
+    assert_eq!(parts.len(), 2);
+    assert_eq!(parts[0]["text"], "extract diagram topology");
+    assert_eq!(parts[1]["inline_data"]["mime_type"], "application/pdf");
+    assert_eq!(parts[1]["inline_data"]["data"], "JVBERi0xLjQ=");
   }
 
   #[test]
