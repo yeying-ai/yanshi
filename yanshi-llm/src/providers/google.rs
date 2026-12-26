@@ -133,16 +133,16 @@ impl GoogleProvider {
         ResponseFormat::Text => {}
       }
 
-      // Gemini 2.5 models count dynamic `thoughtsTokenCount` against
-      // `maxOutputTokens`. When structured JSON output is requested without
-      // an explicit caller `ThinkingConfig`, cap the thinking budget to 1024
-      // tokens and ensure `maxOutputTokens` has headroom (>= 16384) so
-      // unbounded reasoning never truncates the JSON payload mid-object.
+      // Gemini 2.5 / 3.x thinking models count dynamic `thoughtsTokenCount`
+      // against `maxOutputTokens`. When structured JSON output is requested
+      // without an explicit caller `ThinkingConfig`, cap the thinking budget
+      // to 1024 tokens and ensure `maxOutputTokens` has headroom (>= 16384)
+      // so unbounded reasoning never truncates the JSON payload mid-object.
       if matches!(
         format,
         ResponseFormat::JsonObject | ResponseFormat::JsonSchema { .. }
       ) && request.thinking.is_none()
-        && request.model.contains("gemini-2.5")
+        && supports_thinking_budget_json_guard(&request.model)
       {
         generation_config["thinkingConfig"] = json!({ "thinkingBudget": 1024 });
         let cur_max = generation_config
@@ -192,6 +192,14 @@ impl GoogleProvider {
     let query = if stream { Some("alt=sse") } else { None };
     self.endpoint.model_action_url(model, method, query)
   }
+}
+
+fn supports_thinking_budget_json_guard(model: &str) -> bool {
+  let clean = super::google_endpoint::strip_model_prefix(model).to_ascii_lowercase();
+  clean.starts_with("gemini-2.5-")
+    || clean.starts_with("gemini-3.1-pro")
+    || (clean.starts_with("gemini-3.5-flash") && !clean.contains("-lite"))
+    || clean.starts_with("gemini-3.6-flash")
 }
 
 /// Convert an OpenAI-shaped `content` field (string, or an array of typed
@@ -1767,6 +1775,28 @@ mod tests {
     assert!(gc["responseSchema"]["properties"]["items"]["minItems"].is_null());
     assert_eq!(gc["thinkingConfig"]["thinkingBudget"], 1024);
     assert_eq!(gc["maxOutputTokens"], 16384);
+
+    // Gemini 3.5 Flash also counts thinking tokens against maxOutputTokens,
+    // whereas non-thinking / non-budget models (gemini-4-hydrogen,
+    // gemini-3.5-flash-lite) must not receive `thinkingBudget`.
+    let mut req_35 = req.clone();
+    req_35.model = "gemini-3.5-flash".to_string();
+    let body_35 = provider.build_request_body(&req_35);
+    assert_eq!(
+      body_35["generationConfig"]["thinkingConfig"]["thinkingBudget"],
+      1024
+    );
+    assert_eq!(body_35["generationConfig"]["maxOutputTokens"], 16384);
+
+    for non_budget in ["gemini-4-hydrogen", "gemini-3.5-flash-lite"] {
+      let mut r = req.clone();
+      r.model = non_budget.to_string();
+      let b = provider.build_request_body(&r);
+      assert!(
+        b["generationConfig"].get("thinkingConfig").is_none(),
+        "{non_budget} must not receive thinkingBudget"
+      );
+    }
 
     // Untyped object or recursive $ref falls back to JSON mime mode cleanly.
     let untyped = json!({

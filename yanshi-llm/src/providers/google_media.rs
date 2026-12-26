@@ -578,11 +578,108 @@ pub(crate) fn parse_google_retry_delay_secs(body: &str) -> Option<u64> {
   }
 }
 
+pub(crate) fn uses_google_speech_metadata(model: &str) -> bool {
+  let clean = super::google_endpoint::strip_model_prefix(model).to_ascii_lowercase();
+  clean.starts_with("gemini-3.8-") || clean.starts_with("gemini-4")
+}
+
 pub(crate) fn build_google_tts_prompt(input: &str, instructions: Option<&str>) -> String {
   match instructions.map(str::trim).filter(|s| !s.is_empty()) {
     Some(dir) => format!("Say in the following vocal style ({dir}):\n{input}"),
     None => input.to_string(),
   }
+}
+
+/// Build `contents[0].parts` for Gemini 3.8+ TTS models, which treat `part.text`
+/// as strict verbatim transcript and require speaker attribution and sustained
+/// delivery style inside per-part `speechMetadata`.
+pub(crate) fn build_google_tts_speech_metadata_parts(
+  input: &str,
+  instructions: Option<&str>,
+  speakers: &[SpeakerVoice],
+) -> Vec<Value> {
+  let style = instructions.map(str::trim).filter(|s| !s.is_empty());
+  let speaker_names: Vec<&str> = speakers
+    .iter()
+    .map(|entry| entry.speaker.trim())
+    .filter(|s| !s.is_empty())
+    .collect();
+
+  if speaker_names.is_empty() {
+    let trimmed = input.trim();
+    let part = match style {
+      Some(s) => json!({
+        "text": trimmed,
+        "speechMetadata": { "style": s },
+      }),
+      None => json!({ "text": trimmed }),
+    };
+    return vec![part];
+  }
+
+  let mut turns: Vec<(&str, String)> = Vec::new();
+  for raw_line in input.lines() {
+    let line = raw_line.trim();
+    if line.is_empty() {
+      continue;
+    }
+    if let Some((canonical_speaker, utterance)) = split_speaker_prefix(line, &speaker_names) {
+      let utterance = utterance.trim();
+      if !utterance.is_empty() {
+        turns.push((canonical_speaker, utterance.to_string()));
+      }
+      continue;
+    }
+    if let Some((_, prev_text)) = turns.last_mut() {
+      prev_text.push('\n');
+      prev_text.push_str(line);
+    } else if let Some(&first_speaker) = speaker_names.first() {
+      turns.push((first_speaker, line.to_string()));
+    }
+  }
+
+  if turns.is_empty()
+    && let Some(&first_speaker) = speaker_names.first()
+  {
+    turns.push((first_speaker, input.trim().to_string()));
+  }
+
+  turns
+    .into_iter()
+    .map(|(speaker, text)| {
+      let mut meta = serde_json::Map::new();
+      meta.insert("speaker".to_string(), json!(speaker));
+      if let Some(s) = style {
+        meta.insert("style".to_string(), json!(s));
+      }
+      json!({
+        "text": text,
+        "speechMetadata": Value::Object(meta),
+      })
+    })
+    .collect()
+}
+
+fn split_speaker_prefix<'a>(
+  line: &'a str,
+  speaker_names: &[&'a str],
+) -> Option<(&'a str, &'a str)> {
+  for &canonical in speaker_names {
+    if line.len() <= canonical.len() {
+      continue;
+    }
+    let Some(prefix) = line.get(..canonical.len()) else {
+      continue;
+    };
+    if !prefix.eq_ignore_ascii_case(canonical) {
+      continue;
+    }
+    let rest = line[canonical.len()..].trim_start();
+    if let Some(after) = rest.strip_prefix(':').or_else(|| rest.strip_prefix('：')) {
+      return Some((canonical, after));
+    }
+  }
+  None
 }
 
 pub(crate) fn build_google_tts_speech_config(voice: &str, speakers: &[SpeakerVoice]) -> Value {
@@ -632,24 +729,46 @@ impl TtsProvider for GoogleMediaProvider {
       .as_deref()
       .map(str::trim)
       .is_some_and(|s| !s.is_empty());
-    let prompt = build_google_tts_prompt(&request.input, request.instructions.as_deref());
     let generation_config = json!({
       "responseModalities": ["AUDIO"],
       "speechConfig": speech_config,
     });
-    let parts = match self
-      .generate_content_media(&request.model, &prompt, generation_config.clone())
-      .await
-    {
-      Ok(parts) => parts,
-      Err(LLMError::ResponseParsingError { .. }) if has_instructions => {
-        // Fallback to plain narration text if the vocal-style prefix caused
-        // Gemini TTS to stop with finishReason: OTHER without audio bytes.
-        self
-          .generate_content_media(&request.model, &request.input, generation_config)
-          .await?
+    let parts = if uses_google_speech_metadata(&request.model) {
+      let styled_parts = build_google_tts_speech_metadata_parts(
+        &request.input,
+        request.instructions.as_deref(),
+        &request.speakers,
+      );
+      match self
+        .generate_content_parts(&request.model, styled_parts, generation_config.clone())
+        .await
+      {
+        Ok(parts) => parts,
+        Err(LLMError::ResponseParsingError { .. }) if has_instructions => {
+          let plain_parts =
+            build_google_tts_speech_metadata_parts(&request.input, None, &request.speakers);
+          self
+            .generate_content_parts(&request.model, plain_parts, generation_config)
+            .await?
+        }
+        Err(err) => return Err(err),
       }
-      Err(err) => return Err(err),
+    } else {
+      let prompt = build_google_tts_prompt(&request.input, request.instructions.as_deref());
+      match self
+        .generate_content_media(&request.model, &prompt, generation_config.clone())
+        .await
+      {
+        Ok(parts) => parts,
+        Err(LLMError::ResponseParsingError { .. }) if has_instructions => {
+          // Fallback to plain narration text if the vocal-style prefix caused
+          // Gemini TTS to stop with finishReason: OTHER without audio bytes.
+          self
+            .generate_content_media(&request.model, &request.input, generation_config)
+            .await?
+        }
+        Err(err) => return Err(err),
+      }
     };
 
     let first = parts
@@ -1245,5 +1364,122 @@ mod tests {
       "Puck"
     );
     assert!(single.get("multiSpeakerVoiceConfig").is_none());
+  }
+
+  #[test]
+  fn speech_metadata_parts_split_turns_and_preserve_canonical_speakers() {
+    assert!(uses_google_speech_metadata("gemini-3.8-flash-tts"));
+    assert!(uses_google_speech_metadata(
+      "models/gemini-3.8-flash-lite-tts"
+    ));
+    assert!(!uses_google_speech_metadata("gemini-3.1-flash-tts-preview"));
+    assert!(!uses_google_speech_metadata("gemini-2.5-pro-tts"));
+
+    let speakers = vec![
+      SpeakerVoice {
+        speaker: "Host".to_string(),
+        voice: "Charon".to_string(),
+      },
+      SpeakerVoice {
+        speaker: "Guest".to_string(),
+        voice: "Kore".to_string(),
+      },
+    ];
+    let script = "host: 欢迎收听！\n补充一句背景。\nGuest：今天聊 SMAT。";
+    let parts = build_google_tts_speech_metadata_parts(script, Some("自然播客语气"), &speakers);
+    assert_eq!(parts.len(), 2);
+    assert_eq!(parts[0]["text"], "欢迎收听！\n补充一句背景。");
+    assert_eq!(parts[0]["speechMetadata"]["speaker"], "Host");
+    assert_eq!(parts[0]["speechMetadata"]["style"], "自然播客语气");
+    assert_eq!(parts[1]["text"], "今天聊 SMAT。");
+    assert_eq!(parts[1]["speechMetadata"]["speaker"], "Guest");
+    assert_eq!(parts[1]["speechMetadata"]["style"], "自然播客语气");
+
+    let single_parts = build_google_tts_speech_metadata_parts("单人朗读", Some("沉稳"), &[]);
+    assert_eq!(single_parts.len(), 1);
+    assert_eq!(single_parts[0]["text"], "单人朗读");
+    assert_eq!(single_parts[0]["speechMetadata"]["style"], "沉稳");
+    assert!(single_parts[0]["speechMetadata"].get("speaker").is_none());
+  }
+
+  #[tokio::test]
+  async fn tts_synthesize_gemini_38_emits_speech_metadata_parts_without_text_prefix() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+      .await
+      .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let server = tokio::spawn(async move {
+      let (mut stream, _) = listener.accept().await.expect("accept");
+      let mut buf = vec![0_u8; 8192];
+      let n = stream.read(&mut buf).await.expect("read");
+      let req_text = String::from_utf8_lossy(&buf[..n]).to_string();
+      let body_start = req_text.find("\r\n\r\n").expect("headers") + 4;
+      let payload: Value = serde_json::from_str(&req_text[body_start..]).expect("json");
+      let parts = payload["contents"][0]["parts"].as_array().expect("parts");
+      assert_eq!(parts.len(), 2);
+      assert_eq!(parts[0]["text"], "大家好");
+      assert_eq!(parts[0]["speechMetadata"]["speaker"], "Host");
+      assert_eq!(parts[0]["speechMetadata"]["style"], "轻松自然");
+      assert_eq!(parts[1]["text"], "没错");
+      assert_eq!(parts[1]["speechMetadata"]["speaker"], "Guest");
+      assert_eq!(parts[1]["speechMetadata"]["style"], "轻松自然");
+
+      let wav_b64 = base64::engine::general_purpose::STANDARD.encode(b"RIFFtestWAVE");
+      let resp_body = json!({
+        "candidates": [{
+          "content": {
+            "parts": [{
+              "inlineData": {
+                "mimeType": "audio/wav",
+                "data": wav_b64
+              }
+            }]
+          }
+        }]
+      })
+      .to_string();
+      let http_resp = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        resp_body.len(),
+        resp_body
+      );
+      stream
+        .write_all(http_resp.as_bytes())
+        .await
+        .expect("write response");
+    });
+
+    let no_proxy_client = reqwest::Client::builder()
+      .no_proxy()
+      .build()
+      .expect("test client");
+    let provider =
+      GoogleMediaProvider::with_client(no_proxy_client, "test-key", Some(format!("http://{addr}")))
+        .expect("provider");
+    let out = provider
+      .synthesize(TtsRequest {
+        model: "gemini-3.8-flash-tts".to_string(),
+        input: "Host: 大家好\nGuest: 没错".to_string(),
+        voice: String::new(),
+        instructions: Some("轻松自然".to_string()),
+        speakers: vec![
+          SpeakerVoice {
+            speaker: "Host".to_string(),
+            voice: "Charon".to_string(),
+          },
+          SpeakerVoice {
+            speaker: "Guest".to_string(),
+            voice: "Kore".to_string(),
+          },
+        ],
+        ..Default::default()
+      })
+      .await
+      .expect("3.8 multi-speaker synthesize");
+
+    assert_eq!(out.mime_type, "audio/wav");
+    assert_eq!(&out.audio[..4], b"RIFF");
+    server.await.expect("server join");
   }
 }
