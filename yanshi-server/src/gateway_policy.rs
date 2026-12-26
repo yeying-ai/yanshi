@@ -894,6 +894,7 @@ mod tests {
       "repo_architecture.yml",
       "backend_project_planner.yml",
       "paper_reader.yml",
+      "paper_podcast.yml",
       "video_summarizer.yml",
       "episodic_drama_studio.yml",
       "debate_podcast_show.yml",

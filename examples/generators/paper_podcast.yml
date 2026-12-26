@@ -1,0 +1,437 @@
+# AK2 — `paper_podcast`: NotebookLM-grade Academic Paper Deep-Dive Podcast Generator.
+#
+# Pipeline:
+#   0. Source ingestion (`pdf_extract` from arXiv/PDF URL/file, or pasted `text` / Notebook `chunks`)
+#   1. Editorial showrunner outline (`llm`, `json_schema`):
+#      counterintuitive hook + old paradigm pain + concrete analogy + cited benchmarks + sober critique
+#   2. Multi-act high-information-gap dialogue (`llm`, `json_schema`, 2–3 acts)
+#   3. Ruthless editor & TTS pronunciation sanitizer (`llm`, `json_schema`):
+#      strips AI clichés, rewrites symbols/equations/percentages for natural speech, preserves facts
+#   4. Parallel whole-act native Gemini multi-speaker TTS (`map` -> `tts` with `speakers`) +
+#      `render_audio` (`pause_ms`, `fade_ms`, EBU R128 `-16 LUFS` loudness normalization) ->
+#      one broadcast-ready `.mp3` and a strict `Deliverable` carrying the outline, editor notes & script.
+#
+# Example:
+#   yanshi workflow run examples/generators/paper_podcast.yml --timeout 300s \
+#     --input arxiv_url "https://arxiv.org/abs/2612.34628" \
+#     --input chat_model gemini-3.5-flash \
+#     --input tts_model gemini-3.8-flash-tts \
+#     --output-dir out/smat-podcast
+name: paper_podcast
+description: "NotebookLM 级论文双人深度播客生成器：支持 arXiv 源码直拉、PDF 提取或文本输入，经节目策划大纲 → 2–3 幕强信息差对话稿 → 毒舌编辑砍套话与朗读符号清洗 → Gemini 原生多说话人整幕合成与广播级响度标准化，输出单集 MP3 与结构化 Deliverable"
+
+inputs:
+  arxiv_url:
+    description: "论文 arXiv 链接（如 https://arxiv.org/abs/2612.34628，纯 Rust 拉取源码，无需 pdftotext）"
+    default: ""
+  source:
+    description: "论文 PDF URL 或本地 PDF 路径（留空则使用 `arxiv_url` / `text` / `chunks`）"
+    default: ""
+  text:
+    description: "论文正文、摘要或精读笔记（`source` 为空时作为主素材，否则作为补充重点）"
+    default: ""
+  chunks:
+    description: "Notebook 已入库论文分块列表：[{chunk_id, source_id, content}]"
+    default: []
+  title:
+    description: "可选单集标题或论文标题提示（留空则自动提炼）"
+    default: ""
+  focus:
+    description: "节目核心切入角度"
+    default: "反直觉的核心突破、旧范式的根本死穴、一线工程师秒懂的具象类比、带出处的硬核实验数字、以及冷静的边界与局限性反思"
+  minutes:
+    description: "目标单集时长（分钟，建议 4–8 分钟）"
+    default: 5
+  acts:
+    description: "对话分幕数量（2 或 3 幕，整幕联合合成保留自然接话节奏）"
+    default: 3
+  language:
+    description: "播客对话语言"
+    default: "中文（简体）"
+  chat_model:
+    description: "大纲策划、编剧与毒舌编辑使用的文本模型"
+    default: "gemini-3.5-flash"
+  tts_model:
+    description: "原生多说话人语音合成模型（推荐 gemini-3.8-flash-tts / gemini-3.8-flash-lite-tts / gemini-2.5-pro-tts）"
+    default: "gemini-3.8-flash-tts"
+  host_voice:
+    description: "主持人（Host，理性沉稳、善于追问）预置音色"
+    default: "Charon"
+  guest_voice:
+    description: "嘉宾（Guest，一线研究员/架构师、犀利克制）预置音色"
+    default: "Kore"
+  pause_ms:
+    description: "幕与幕之间的自然呼吸停顿（毫秒）"
+    default: 450
+  fade_ms:
+    description: "每幕首尾防爆音微淡入淡出时长（毫秒）"
+    default: 20
+  target_lufs:
+    description: "响度标准化目标（播客平台标准为 -16 LUFS，广播标准为 -23 LUFS）"
+    default: -16
+
+nodes:
+  - id: options
+    type: template
+    parameters:
+      output_format: json
+      template: |
+        {
+          "has_arxiv": {{ arxiv_url != "" }},
+          "has_source": {{ source != "" }},
+          "chat_model": {{ chat_model | json_encode() }},
+          "target_cn_chars": {{ minutes * 270 }},
+          "target_en_words": {{ minutes * 150 }}
+        }
+
+  - id: fetch_arxiv
+    type: arxiv
+    dependencies: ["options"]
+    run_if: "{{ nodes.options.outputs.has_arxiv }}"
+    parameters:
+      url: "{{ arxiv_url }}"
+      fetch_source: true
+      simplify_latex: true
+
+  - id: extract_pdf
+    type: pdf_extract
+    dependencies: ["options"]
+    run_if: "{{ nodes.options.outputs.has_source }}"
+    parameters:
+      max_chars: 90000
+      max_pages: 24
+
+  - id: source_material
+    type: template
+    dependencies: ["options"]
+    input_mapping:
+      arxiv_simple: "{{ nodes.fetch_arxiv.outputs.simple_latex_content }}"
+      arxiv_expanded: "{{ nodes.fetch_arxiv.outputs.expanded_content }}"
+      arxiv_id: "{{ nodes.fetch_arxiv.outputs.paper_id }}"
+      extracted_pdf: "{{ nodes.extract_pdf.outputs.output }}"
+    parameters:
+      template: |
+        {% if chunks | length > 0 %}{% for c in chunks %}[{{ c.chunk_id }}] {{ c.content }}
+
+        {% endfor %}{% endif %}{% if arxiv_id is defined and arxiv_id %}arXiv ID: {{ arxiv_id }}
+
+        {% endif %}{% if arxiv_expanded is defined and arxiv_expanded %}{{ arxiv_expanded | truncate(length=54000) }}
+
+        {% elif arxiv_simple is defined and arxiv_simple %}{{ arxiv_simple | truncate(length=54000) }}
+
+        {% endif %}{% if extracted_pdf is defined and extracted_pdf %}{{ extracted_pdf | truncate(length=52000) }}
+
+        {% endif %}{% if text != "" %}{{ text | truncate(length=28000) }}{% endif %}
+
+  # ── Step 1: Editorial Showrunner Outline ────────────────────────────────
+  - id: outline_prompt
+    type: template
+    dependencies: ["source_material", "options"]
+    input_mapping:
+      paper_text: "{{ nodes.source_material.outputs.output }}"
+    parameters:
+      template: |
+        你是一位兼具顶会审稿人功底与顶级科技播客主编品味的策划人。
+        请深度研读下面的论文材料，围绕「{{ focus }}」为一份约 {{ minutes }} 分钟、共 {{ acts }} 幕的双人深度技术播客（语言：{{ language }}）撰写严密的节目策划大纲。
+        {% if title != "" %}参考节目/论文标题：{{ title }}{% endif %}
+
+        硬性策划准则：
+        1. `counterintuitive_hook`：开场 15 秒就能钩住资深工程师的反直觉核心发现或颠覆性结论，拒绝平庸背景介绍。
+        2. `old_paradigm_pain`：一针见血指出既有主流方法的根本死穴或工程代价。
+        3. `concrete_analogy`：设计 1 个让一线系统/算法工程师瞬间听懂的具象类比，且必须严格贴合论文真实机制，不失真。
+        4. `key_mechanism_steps`：拆解 3–5 步核心机制，讲清它到底靠什么跑通。
+        5. `cited_benchmarks`：提炼 2–5 个原文中明确出现的关键实验数字与基线对比，并标注原文出处（如表/图/章节或分块编号）；**严禁编造或推算任何论文中未出现的数字**。
+        6. `sober_critique`：给出 2–3 条冷静质疑、隐藏代价、失效边界或生产落地风险，拒绝盲目吹捧。
+        7. `act_plan`：精确规划 {{ acts }} 幕推进节奏（第 1 幕抛钩子与旧范式痛点；中间幕深拆核心机制与类比；最后一幕核验硬核数据、冷静质疑与工程启示）。
+
+        论文材料：
+        {{ paper_text | truncate(length=56000) }}
+
+  - id: outline
+    type: llm
+    dependencies: ["outline_prompt", "options"]
+    input_mapping:
+      prompt: "{{ nodes.outline_prompt.outputs.output }}"
+      model: "{{ nodes.options.outputs.chat_model }}"
+    parameters:
+      temperature: 0.4
+      max_tokens: 8192
+      system: "你是严谨的科技播客主编与顶会审稿人。所有技术结论与数值必须 100% 忠实于输入材料，严禁捏造任何数字或实验名称，仅输出合法 JSON。"
+      json_schema:
+        type: object
+        required:
+          - episode_title
+          - paper_label
+          - counterintuitive_hook
+          - old_paradigm_pain
+          - concrete_analogy
+          - key_mechanism_steps
+          - cited_benchmarks
+          - sober_critique
+          - act_plan
+        properties:
+          episode_title: { type: string }
+          paper_label: { type: string }
+          counterintuitive_hook: { type: string }
+          old_paradigm_pain: { type: string }
+          concrete_analogy: { type: string }
+          key_mechanism_steps:
+            type: array
+            minItems: 2
+            maxItems: 6
+            items: { type: string }
+          cited_benchmarks:
+            type: array
+            minItems: 1
+            maxItems: 6
+            items:
+              type: object
+              required: [metric, value, baseline_comparison, source_locator]
+              properties:
+                metric: { type: string }
+                value: { type: string }
+                baseline_comparison: { type: string }
+                source_locator: { type: string }
+          sober_critique:
+            type: array
+            minItems: 1
+            maxItems: 4
+            items: { type: string }
+          act_plan:
+            type: array
+            minItems: 2
+            maxItems: 4
+            items:
+              type: object
+              required: [act_number, heading, dramatic_goal, key_points]
+              properties:
+                act_number: { type: integer }
+                heading: { type: string }
+                dramatic_goal: { type: string }
+                key_points:
+                  type: array
+                  items: { type: string }
+
+  # ── Step 2: Multi-Act High-Information-Gap Dialogue Writer ──────────────
+  - id: script_prompt
+    type: template
+    dependencies: ["outline", "source_material", "options"]
+    input_mapping:
+      plan: "{{ nodes.outline.outputs.output }}"
+      paper_text: "{{ nodes.source_material.outputs.output }}"
+      target_cn_chars: "{{ nodes.options.outputs.target_cn_chars }}"
+      target_en_words: "{{ nodes.options.outputs.target_en_words }}"
+    parameters:
+      template: |
+        你是顶级深度科技播客编剧，擅长写出类似 NotebookLM Deep Dive 那样自然、有智性张力、信息密度极高的双人对话。
+        请严格基于下方节目大纲与原文事实，用「{{ language }}」撰写共 {{ acts }} 幕的双人对话初稿（目标总时长约 {{ minutes }} 分钟：中文总计约 {{ target_cn_chars }} 字，英文约 {{ target_en_words }} 词，均匀分配到每一幕）。
+
+        角色分工（构建真实信息差，拒绝捧哏复读）：
+        - `Host`：理性沉稳、代表听众直觉与怀疑精神的技术主持人。核心职责是开场抛反直觉钩子、在听众卡壳处顺势打断追问（“等等，那不会乱成一锅粥吗？”“省下来的钱到底是从哪抠出来的？”）、替听众做冷静压力测试。
+        - `Guest`：把这篇论文吃透的一线系统架构师/研究员。核心职责是用大纲里的具象类比把底层原理讲透、拿出带出处的硬核实验数字一锤定音、面对 Host 尖锐追问时坦诚给出局限与适用边界。
+
+        编剧铁律：
+        1. **冷开场**：第 1 幕第一句直接抛出反直觉现象或痛点，**严禁**出现“大家好，欢迎收听本期节目”“今天我们来聊聊”等寒暄开场。
+        2. **自然短轮次**：每幕 8–14 轮交替对话，每轮 1–3 句口语短句；有短促插话追问，也有清晰展开，杜绝念稿式大段独白。
+        3. **真实承接**：下一轮必须真正接住上一轮的话茬（反问、拆解、补充或转折），严禁每轮机械使用“没错！”“太精彩了！”“非常好的问题！”开头。
+        4. **事实零幻觉**：涉及的任何指标、方法名、百分比、硬件/算力细节必须来自大纲与原文材料；如果输入带有 `[chunk_id]` 标记，可在对应轮次填写 `chunk_id`。
+        5. **每幕给出 `vocal_direction`**：用一句简练的播音指导描述本幕整体氛围与节奏（例如“开场悬念感强、节奏轻快自然，像两位老友在咖啡馆讨论刚读完的硬核论文”），供语音合成模型调控情绪。
+        6. **利落收尾**：最后一幕用一句有余味的工程启示自然结束，严禁“感谢收听我们下期再见”式广播套话。
+
+        节目策划大纲（JSON）：
+        {{ plan | json_encode() }}
+
+        原文核心材料（供核对细节）：
+        {{ paper_text | truncate(length=22000) }}
+
+  - id: draft_script
+    type: llm
+    dependencies: ["script_prompt", "options"]
+    input_mapping:
+      prompt: "{{ nodes.script_prompt.outputs.output }}"
+      model: "{{ nodes.options.outputs.chat_model }}"
+    parameters:
+      temperature: 0.7
+      max_tokens: 8192
+      system: "你是顶级科技播客双人对话编剧。写出口语自然、高信息密度、零套话、零数值幻觉的对话稿，仅输出合法 JSON。"
+      json_schema:
+        type: object
+        required: [episode_title, acts]
+        properties:
+          episode_title: { type: string }
+          acts:
+            type: array
+            minItems: 2
+            maxItems: 4
+            items:
+              type: object
+              required: [act_number, act_title, vocal_direction, turns]
+              properties:
+                act_number: { type: integer }
+                act_title: { type: string }
+                vocal_direction: { type: string }
+                turns:
+                  type: array
+                  minItems: 4
+                  maxItems: 20
+                  items:
+                    type: object
+                    required: [speaker, text]
+                    properties:
+                      speaker: { type: string, enum: [Host, Guest] }
+                      text: { type: string }
+                      chunk_id: { type: string }
+
+  # ── Step 3: Ruthless Editor & TTS Pronunciation Sanitizer ───────────────
+  - id: sanitize_prompt
+    type: template
+    dependencies: ["draft_script", "outline"]
+    input_mapping:
+      draft: "{{ nodes.draft_script.outputs.output }}"
+      plan: "{{ nodes.outline.outputs.output }}"
+    parameters:
+      template: |
+        你是一位以严苛著称的科技播客“毒舌终审编辑”兼 TTS 朗读脚本专家。
+        请对下面的双人播客初稿做一次彻底的精修与朗读清洗，输出可直接送入多说话人语音合成模型的终稿（语言：{{ language }}）。
+
+        必做 4 项硬性清洗：
+        1. **砍掉一切 AI 套话与塑料捧哏**：
+           - 彻底删除或重写“大家好”“欢迎收听”“今天我们来聊聊”“非常令人兴奋”“极具启发意义”“总的来说”“综上所述”“感谢收听”“下期再见”等广播腔和书面连接词；
+           - 检查相邻轮次开头：把重复出现的“没错，”“是的，”“好问题，”“太棒了，”“确实，”改成更自然的口语承接、直奔主题或带情绪的追问。
+        2. **TTS 朗读友好化（消除乱读与吞字）**：
+           - **彻底移除**所有 Markdown 标记（`**`、`*`、`` ` ``、`#`）、LaTeX 公式、方括号文献引用（如 `[1]`、`[12, 15]`）、URL 链接以及括号舞台提示（如 `（笑）`、`（停顿）`、`[轻笑]`）；
+           - **符号、公式与数据全部转为自然口语读法**（以中文为例：`+8.36 pp` → `高出八点三六个百分点`，`35.1%` → `百分之三十五点一`，`Union@16` → `Union at 16`，`SO(3)` → `S O 三`，`10×` → `十倍`，`~` → `大约`，`->` → `到`，`arXiv:2612.34628` 等编号无需念出除非必要且应写成顺口读法）；
+           - 保留常用且 TTS 发音清晰的技术英文名（如 KV Cache、Transformer、SMAT、FFmpeg），生僻全大写缩写首次出现时顺带用自然口语解释一遍；
+           - 严禁在 `text` 字段里再次写 `Host:` 或 `Guest:` 前缀，也严禁在 `text` 里夹带导演指令。
+        3. **节奏与字数把控**：
+           - 保留所有幕数与核心信息差，删掉空转复述的废话，让每一句都像真人在耳边聊天一样利落好听。
+        4. **数值与事实最终核验**：
+           - 对照节目大纲中的 `cited_benchmarks`，确认所有关键数字、对比对象和局限性未被改错或夸大。
+
+        请在 `editor_notes` 中简要列出你本轮砍掉的套话与清洗的关键符号，方便验收。
+
+        节目策划大纲（用于数值核对）：
+        {{ plan | json_encode() }}
+
+        待清洗的双人对话初稿（JSON）：
+        {{ draft | json_encode() }}
+
+  - id: polished_script
+    type: llm
+    dependencies: ["sanitize_prompt", "options"]
+    input_mapping:
+      prompt: "{{ nodes.sanitize_prompt.outputs.output }}"
+      model: "{{ nodes.options.outputs.chat_model }}"
+    parameters:
+      temperature: 0.3
+      max_tokens: 8192
+      system: "你是毒舌播客终审编辑与 TTS 朗读清洗专家。输出绝对零 Markdown、零符号乱读、零 AI 套话、数值精确的口语终稿，仅输出合法 JSON。"
+      json_schema:
+        type: object
+        required: [episode_title, editor_notes, acts]
+        properties:
+          episode_title: { type: string }
+          editor_notes:
+            type: array
+            items: { type: string }
+          acts:
+            type: array
+            minItems: 2
+            maxItems: 4
+            items:
+              type: object
+              required: [act_number, act_title, vocal_direction, turns]
+              properties:
+                act_number: { type: integer }
+                act_title: { type: string }
+                vocal_direction: { type: string }
+                turns:
+                  type: array
+                  minItems: 4
+                  maxItems: 20
+                  items:
+                    type: object
+                    required: [speaker, text]
+                    properties:
+                      speaker: { type: string, enum: [Host, Guest] }
+                      text: { type: string }
+                      chunk_id: { type: string }
+
+  # ── Step 4: Parallel Whole-Act Multi-Speaker TTS + Audio Mastering ──────
+  # Each Map item represents one full act so Gemini synthesizes both voices
+  # together in one call with natural turn-taking, prosody and pacing.
+  - id: act_payloads
+    type: template
+    dependencies: ["polished_script"]
+    input_mapping:
+      final_script: "{{ nodes.polished_script.outputs.output }}"
+    parameters:
+      output_format: json
+      template: |
+        {"items": [{% for act in final_script.acts %}{% set_global act_lines = "" %}{% for t in act.turns %}{% set clean_line = t.text | replace(from="\n", to=" ") | trim %}{% if clean_line != "" %}{% if act_lines != "" %}{% set_global act_lines = act_lines ~ "\n" %}{% endif %}{% set_global act_lines = act_lines ~ t.speaker ~ ": " ~ clean_line %}{% endif %}{% endfor %}{"act_number": {{ act.act_number }}, "act_title": {{ act.act_title | json_encode() }}, "model": {{ tts_model | json_encode() }}, "instructions": {{ act.vocal_direction | json_encode() }}, "speakers": [{"speaker": "Host", "voice": {{ host_voice | json_encode() }}}, {"speaker": "Guest", "voice": {{ guest_voice | json_encode() }}}], "script": {{ act_lines | json_encode() }}}{% if not loop.last %},{% endif %}{% endfor %}]}
+
+  - id: voice_acts
+    type: map
+    dependencies: ["act_payloads"]
+    input_mapping:
+      input_list: "{{ nodes.act_payloads.outputs.items }}"
+    parameters:
+      parallel: true
+      max_concurrent: 3
+      template:
+        - id: say
+          type: tts
+          input_mapping:
+            input_template: "{{ item.script }}"
+            model: "{{ item.model }}"
+            speakers: "{{ item.speakers }}"
+            instructions: "{{ item.instructions }}"
+
+  - id: clips
+    type: template
+    dependencies: ["voice_acts"]
+    input_mapping:
+      voiced: "{{ nodes.voice_acts.outputs.results }}"
+    parameters:
+      output_format: json
+      template: |
+        {"paths": [{% for r in voiced %}{{ r.say.Ok.say_output.path | json_encode() }}{% if not loop.last %},{% endif %}{% endfor %}]}
+
+  # Workflow inputs `pause_ms`, `fade_ms`, `target_lufs` reach `render_audio` directly.
+  - id: episode
+    type: render_audio
+    dependencies: ["clips"]
+    input_mapping:
+      clips: "{{ nodes.clips.outputs.paths }}"
+    parameters:
+      format: mp3
+
+  - id: deliverable
+    type: template
+    dependencies: ["episode", "outline", "polished_script"]
+    input_mapping:
+      plan: "{{ nodes.outline.outputs.output }}"
+      final_script: "{{ nodes.polished_script.outputs.output }}"
+      mp3: "{{ nodes.episode.outputs.episode_output }}"
+      lufs: "{{ nodes.episode.outputs.episode_lufs }}"
+    parameters:
+      output_format: json
+      template: |
+        {"deliverable": {
+          "kind": "audio_overview",
+          "title": {{ final_script.episode_title | json_encode() }},
+          "content": {
+            "paper_label": {{ plan.paper_label | json_encode() }},
+            "loudness_lufs": {{ lufs | json_encode() }},
+            "tts_model": {{ tts_model | json_encode() }},
+            "voices": {"Host": {{ host_voice | json_encode() }}, "Guest": {{ guest_voice | json_encode() }}},
+            "outline": {{ plan | json_encode() }},
+            "editor_notes": {{ final_script.editor_notes | json_encode() }},
+            "acts": {{ final_script.acts | json_encode() }},
+            "script": [{% set_global first_turn = true %}{% for act in final_script.acts %}{% for t in act.turns %}{% if not first_turn %},{% endif %}{% set_global first_turn = false %}{"act_number": {{ act.act_number }}, "speaker": {{ t.speaker | json_encode() }}, "text": {{ t.text | json_encode() }}{% if t.chunk_id is defined and t.chunk_id %}, "chunk_id": {{ t.chunk_id | json_encode() }}{% endif %}}{% endfor %}{% endfor %}]
+          },
+          "citations": [{% set_global first_cit = true %}{% if chunks | length > 0 %}{% for act in final_script.acts %}{% for t in act.turns %}{% if t.chunk_id is defined and t.chunk_id %}{% set_global sid = "" %}{% set_global passage = "" %}{% for c in chunks %}{% if c.chunk_id == t.chunk_id %}{% set_global sid = c.source_id %}{% set_global passage = c.content %}{% endif %}{% endfor %}{% if passage %}{% if not first_cit %},{% endif %}{% set_global first_cit = false %}{"source_id": {{ sid | json_encode() }}, "chunk_id": {{ t.chunk_id | json_encode() }}, "quote": {{ passage | truncate(length=300) | json_encode() }}}{% endif %}{% endif %}{% endfor %}{% endfor %}{% else %}{% for b in plan.cited_benchmarks %}{% set quote_text = b.metric ~ ": " ~ b.value ~ " (" ~ b.baseline_comparison ~ ") [" ~ b.source_locator ~ "]" %}{% if quote_text | trim != "" %}{% if not first_cit %},{% endif %}{% set_global first_cit = false %}{"source_id": {% if arxiv_url != "" %}{{ arxiv_url | json_encode() }}{% elif source != "" %}{{ source | json_encode() }}{% else %}"text"{% endif %}, "chunk_id": "", "quote": {{ quote_text | truncate(length=300) | json_encode() }}}{% endif %}{% endfor %}{% endif %}],
+          "files": [
+            {"node_id": "episode", "name": {{ mp3 | split(pat="/") | last | json_encode() }}, "mime_type": "audio/mpeg", "role": "primary"}
+          ]
+        }}

@@ -1,0 +1,244 @@
+//! AK2: `examples/generators/paper_podcast.yml` strict validation + end-to-end
+//! mock execution covering the 3-stage outline -> dialogue -> sanitizer
+//! pipeline, whole-act multi-speaker TTS dispatch, and `render_audio` mastering.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use serde_json::json;
+use yanshi_config::config::schema::{
+  UnknownParameterMode, WorkflowValidationOptions, validate_flow_definition_with_options,
+};
+use yanshi_config::content::{Deliverable, DeliverableKind};
+use yanshi_config::executor::{
+  apply_declared_inputs, build_flow_from_definition, parse_workflow_definition,
+};
+use yanshi_core::{FlowExecutionConfig, FlowExt, value::FlowValue};
+
+fn paper_podcast_yaml() -> String {
+  let path =
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../examples/generators/paper_podcast.yml");
+  std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
+}
+
+#[test]
+fn paper_podcast_template_validates_strictly_and_builds_flow() {
+  let raw = paper_podcast_yaml();
+  let def = parse_workflow_definition(&raw).expect("paper_podcast.yml parses");
+  let report = validate_flow_definition_with_options(
+    &def,
+    WorkflowValidationOptions {
+      unknown_parameters: UnknownParameterMode::Error,
+    },
+  );
+  assert!(
+    report.issues.is_empty(),
+    "strict issues: {:?}",
+    report.issues
+  );
+  assert!(
+    report.warnings.is_empty(),
+    "strict warnings: {:?}",
+    report.warnings
+  );
+  build_flow_from_definition(&def, Some("mock-model")).expect("flow builds");
+}
+
+#[tokio::test]
+#[ignore = "needs ffmpeg"]
+async fn paper_podcast_runs_three_stage_script_and_whole_act_multi_speaker_tts() {
+  let dir = std::env::temp_dir().join(format!("yanshi-gen-paper-podcast-{}", std::process::id()));
+  std::fs::create_dir_all(&dir).expect("dir");
+  let registry = dir.join("models.yml");
+  std::fs::write(
+    &registry,
+    "models:\n  mock-model:\n    vendor: mock\n    type: text\n    model_id: mock-model\n  mock-tts:\n    vendor: mock\n    type: tts\n    model_id: mock-tts\nproviders:\n  mock:\n    api_key_env: MOCK_API_KEY\n",
+  )
+  .expect("registry");
+
+  let outline = json!({
+    "episode_title": "SMAT 深度对话：废除中心编排器的全员等权智能体团队",
+    "paper_label": "SMAT (arXiv:2612.34628)",
+    "counterintuitive_hook": "过去搭多智能体第一步都是画中心编排器，SMAT 直接把主管废了，成本反降三成多。",
+    "old_paradigm_pain": "中心编排器反复改写提示词会打断 KV Cache 前缀，造成大量重复预填充开销。",
+    "concrete_analogy": "像一支没有项目经理但共享白板的特种工程小队，靠八条极简规则自主认领任务。",
+    "key_mechanism_steps": [
+      "四个团队结构原语让任意成员可招募、退休、等待或唤醒队友",
+      "四个共享看板原语支持原地修订声明，检索结果追加到私有上下文末尾以保住 KV Cache"
+    ],
+    "cited_benchmarks": [
+      {
+        "metric": "ProgramBench 通过率与成本",
+        "value": "高于 Union@16 8.36 个百分点，成本低 35.1%",
+        "baseline_comparison": "vs Union@16",
+        "source_locator": "Table 1"
+      }
+    ],
+    "sober_critique": [
+      "高度依赖底层基础模型的长程自主协作能力，小模型容易空转"
+    ],
+    "act_plan": [
+      {
+        "act_number": 1,
+        "heading": "废除主管的反直觉开局",
+        "dramatic_goal": "抛出中心编排器破坏 KV Cache 的隐形痛点",
+        "key_points": ["反直觉钩子", "旧范式痛点"]
+      },
+      {
+        "act_number": 2,
+        "heading": "八原语与硬核数据验真",
+        "dramatic_goal": "用共享白板类比拆解机制并落地基准数据与边界",
+        "key_points": ["八个原语", "ProgramBench 指标", "边界反思"]
+      }
+    ]
+  });
+
+  let draft = json!({
+    "episode_title": "SMAT 深度对话：废除中心编排器的全员等权智能体团队",
+    "acts": [
+      {
+        "act_number": 1,
+        "act_title": "废除主管的反直觉开局",
+        "vocal_direction": "开场悬念感强、轻松自然的中文科技播客聊天氛围",
+        "turns": [
+          {"speaker": "Host", "text": "大家好欢迎收听，SMAT 把中心编排器直接废了，真不会乱套吗？"},
+          {"speaker": "Guest", "text": "他们发现编排器每次派活都会打断 **KV Cache** 前缀 [1]。"},
+          {"speaker": "Host", "text": "那靠什么协同？"},
+          {"speaker": "Guest", "text": "靠八个通用原语和一块可变共享看板。"}
+        ]
+      },
+      {
+        "act_number": 2,
+        "act_title": "硬核数据与冷静反思",
+        "vocal_direction": "节奏稳健清晰、尾声克制有余味",
+        "turns": [
+          {"speaker": "Host", "text": "实际数据站得住脚吗？"},
+          {"speaker": "Guest", "text": "在 ProgramBench 上比 Union@16 高出 +8.36 pp，成本低 35.1%。"},
+          {"speaker": "Host", "text": "听起来很强，边界在哪？"},
+          {"speaker": "Guest", "text": "它强依赖底座模型的规划稳定性，小模型下容易反复拉人空转。"}
+        ]
+      }
+    ]
+  });
+
+  let polished = json!({
+    "episode_title": "SMAT 深度对话：废除中心编排器的全员等权智能体团队",
+    "editor_notes": [
+      "删去开场“大家好欢迎收听”广播套话",
+      "清除 Markdown 粗体、引用号 [1]，并将 +8.36 pp / 35.1% 转为自然口语"
+    ],
+    "acts": [
+      {
+        "act_number": 1,
+        "act_title": "废除主管的反直觉开局",
+        "vocal_direction": "开场悬念感强、轻松自然的中文科技播客聊天氛围",
+        "turns": [
+          {"speaker": "Host", "text": "过去搭多智能体第一步几乎都是画个中心编排器，可 SMAT 直接把主管给废了，这真不会乱成一锅粥吗？"},
+          {"speaker": "Guest", "text": "恰恰相反，他们测出来中心编排器才是隐形瓶颈，每次派活改提示词，底层 KV Cache 前缀就被打断了。"},
+          {"speaker": "Host", "text": "连主管都没了，那大家靠什么对齐进度？"},
+          {"speaker": "Guest", "text": "只靠八个通用原语和一块全员可读写的共享看板。"}
+        ]
+      },
+      {
+        "act_number": 2,
+        "act_title": "硬核数据与冷静反思",
+        "vocal_direction": "节奏稳健清晰、尾声克制有余味",
+        "turns": [
+          {"speaker": "Host", "text": "理念很极客，实际跑出来的硬指标到底站不站得住脚？"},
+          {"speaker": "Guest", "text": "在 ProgramBench 上，这套全员等权的团队比 Union at 16 高出八点三六个百分点，总成本还降了百分之三十五点一。"},
+          {"speaker": "Host", "text": "省钱又更强，那生产落地最大的隐患是什么？"},
+          {"speaker": "Guest", "text": "把组织权交给一线模型，对底座规划稳定性要求极高，换成弱模型很容易盲目扩编空转。"}
+        ]
+      }
+    ]
+  });
+
+  // SAFETY: single test in this binary, set before initializing the mock registry.
+  unsafe {
+    std::env::set_var("YANSHI_MODELS_CONFIG", &registry);
+    std::env::set_var(
+      "YANSHI_MOCK_RESPONSES",
+      json!([outline.to_string(), draft.to_string(), polished.to_string()]).to_string(),
+    );
+  }
+  yanshi_llm::Yanshi::init_with_config(registry.to_str().expect("utf-8"))
+    .await
+    .expect("mock registry");
+
+  let def = parse_workflow_definition(&paper_podcast_yaml()).expect("validates");
+  let mut inputs: HashMap<String, FlowValue> = [
+    (
+      "text",
+      json!("SMAT replaces centralized orchestrators with 8 equal-peer primitives and a mutable shared board, beating Union@16 by +8.36 pp at 35.1% lower cost on ProgramBench."),
+    ),
+    ("acts", json!(2)),
+    ("chat_model", json!("mock-model")),
+    ("tts_model", json!("mock-tts")),
+  ]
+  .into_iter()
+  .map(|(k, v)| (k.to_string(), FlowValue::Json(v)))
+  .collect();
+  apply_declared_inputs(&def, &mut inputs).expect("defaults");
+
+  let runs = tempfile::TempDir::new().expect("tempdir");
+  let state = build_flow_from_definition(&def, Some("mock-model"))
+    .expect("builds")
+    .execute_from_inputs_with_config(
+      inputs,
+      FlowExecutionConfig::serial().with_run_base_dir(runs.path()),
+    )
+    .await
+    .expect("runs");
+
+  assert!(
+    matches!(
+      state["fetch_arxiv"],
+      Err(yanshi_core::error::YanshiError::NodeSkipped)
+    ),
+    "empty arxiv_url must skip fetch_arxiv"
+  );
+  assert!(
+    matches!(
+      state["extract_pdf"],
+      Err(yanshi_core::error::YanshiError::NodeSkipped)
+    ),
+    "empty source must skip pdf_extract"
+  );
+
+  // Two acts -> exactly 2 whole-act multi-speaker TTS calls (not 8 per-line calls).
+  let voiced = match &state["voice_acts"].as_ref().expect("map")["results_summary"] {
+    FlowValue::Json(summary) => summary.clone(),
+    other => panic!("unexpected voice_acts summary: {other:?}"),
+  };
+  assert_eq!(voiced["ok"], 2, "expected 2 whole-act TTS calls: {voiced}");
+
+  let FlowValue::File { path, mime_type } =
+    &state["episode"].as_ref().expect("episode")["episode_output"]
+  else {
+    panic!("episode_output must be a File");
+  };
+  assert_eq!(mime_type.as_deref(), Some("audio/mpeg"));
+  let bytes = std::fs::read(path).expect("mp3 bytes");
+  assert!(
+    bytes.starts_with(b"ID3") || bytes.first() == Some(&0xFF),
+    "expected valid MP3 stream"
+  );
+
+  let FlowValue::Json(value) = &state["deliverable"].as_ref().expect("deliverable")["deliverable"]
+  else {
+    panic!("deliverable must be JSON");
+  };
+  let deliverable = Deliverable::from_value(value.clone()).expect("matches Deliverable contract");
+  assert_eq!(deliverable.kind, DeliverableKind::AudioOverview);
+  assert_eq!(deliverable.files[0].mime_type, "audio/mpeg");
+  assert_eq!(
+    deliverable.content["acts"].as_array().map(Vec::len),
+    Some(2)
+  );
+  assert_eq!(
+    deliverable.content["script"].as_array().map(Vec::len),
+    Some(8)
+  );
+  assert_eq!(deliverable.citations.len(), 1);
+  assert_eq!(deliverable.citations[0].source_id, "text");
+}
