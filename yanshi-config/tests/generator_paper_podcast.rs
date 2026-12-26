@@ -21,6 +21,20 @@ fn paper_podcast_yaml() -> String {
   std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
 }
 
+fn count_schema_properties(schema: &serde_json::Value) -> usize {
+  let mut count = 0;
+  if let Some(props) = schema.get("properties").and_then(|v| v.as_object()) {
+    count += props.len();
+    for value in props.values() {
+      count += count_schema_properties(value);
+    }
+  }
+  if let Some(items) = schema.get("items") {
+    count += count_schema_properties(items);
+  }
+  count
+}
+
 #[test]
 fn paper_podcast_template_validates_strictly_and_builds_flow() {
   let raw = paper_podcast_yaml();
@@ -53,6 +67,30 @@ fn paper_podcast_template_validates_strictly_and_builds_flow() {
   );
   assert_eq!(defaults["host_voice"], FlowValue::Json(json!("Aoede")));
   assert_eq!(defaults["guest_voice"], FlowValue::Json(json!("Charon")));
+
+  let outline = def
+    .nodes
+    .iter()
+    .find(|n| n.id == "outline")
+    .expect("outline node");
+  let outline_schema = serde_json::to_value(
+    outline
+      .parameters
+      .get("json_schema")
+      .expect("outline json_schema"),
+  )
+  .expect("outline schema as JSON");
+  let required = outline_schema["required"]
+    .as_array()
+    .expect("outline required array");
+  assert!(required.iter().any(|v| v == "engineering_tricks"));
+  assert!(required.iter().any(|v| v == "closing_question"));
+  let prop_count = count_schema_properties(&outline_schema);
+  assert!(
+    prop_count <= 30,
+    "outline schema property count {prop_count} approaches Gemini structured-output limits"
+  );
+
   build_flow_from_definition(&def, Some("mock-model")).expect("flow builds");
 }
 
@@ -171,6 +209,7 @@ async fn paper_podcast_runs_three_stage_script_and_whole_act_multi_speaker_tts()
     "sober_critique": [
       "高度依赖底层基础模型的长程自主协作能力，小模型容易空转"
     ],
+    "closing_question": "如果你现在负责一个长程工程任务，你敢把组织权直接交给模型吗？",
     "act_plan": [
       {
         "act_number": 1,
@@ -239,7 +278,7 @@ async fn paper_podcast_runs_three_stage_script_and_whole_act_multi_speaker_tts()
         "vocal_direction": "节奏稳健清晰、尾声克制有余味",
         "turns": [
           {"speaker": "Host", "text": "理念很极客，实际跑出来的硬指标到底站不站得住脚？"},
-          {"speaker": "Guest", "text": "在 ProgramBench 上，这套全员等权的团队比 Union at 16 高出八点三六个百分点，总成本还降了百分之三十五点一。"},
+          {"speaker": "Guest", "text": "在 ProgramBench 上，这套全员等权的团队比 Union 16 高出八点三六个百分点，总成本还降了百分之三十五点一。"},
           {"speaker": "Host", "text": "省钱又更强，那生产落地最大的隐患是什么？"},
           {"speaker": "Guest", "text": "把组织权交给一线模型，对底座规划稳定性要求极高，换成弱模型很容易盲目扩编空转。"}
         ]
