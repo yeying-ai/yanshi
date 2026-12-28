@@ -106,6 +106,16 @@ mod mcp_tests {
     assert_eq!(defaults["bitrate"], FlowValue::Json(json!("96k")));
     assert_eq!(defaults["channels"], FlowValue::Json(json!(1)));
 
+    // Ensure v0.11+ SpecDraw self-heal & flowchart legend guidance stays wired in prompts.
+    assert!(
+      raw.contains("MISSING_GLYPH") && raw.contains("HIGH_EDGE_CROSSINGS"),
+      "paper_showcase.yml must document MISSING_GLYPH and HIGH_EDGE_CROSSINGS self-heal rules"
+    );
+    assert!(
+      raw.contains("diagram.kind == \"flowchart\"") && raw.contains("legend"),
+      "paper_showcase.yml must document optional flowchart legend support"
+    );
+
     build_flow_from_definition(&def, Some("mock-model")).expect("flow builds");
   }
 
