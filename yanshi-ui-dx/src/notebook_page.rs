@@ -1314,6 +1314,11 @@ pub fn NotebookWorkspacePage(
           div { class: "h-full flex items-center justify-center text-sm text-muted-foreground",
             "正在加载笔记本列表…"
           }
+        } else if selected_notebook_id().is_empty() {
+          div { class: "h-full grid place-content-center text-center gap-3", "data-testid": "notebook-empty",
+            h1 { class: "text-2xl font-semibold", "第一份资料，从这里开始" }
+            p { class: "text-sm text-muted-foreground", "在上方新建或导入笔记本，添加资料后就能提问、查看引用和制作成品。" }
+          }
         } else {
           ResizablePanelGroup {
             orientation: LayoutOrientation::Horizontal,

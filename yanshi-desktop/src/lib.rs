@@ -92,12 +92,12 @@ fn position_is_on_any_monitor(app: &tauri::App, x: i32, y: i32) -> bool {
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn resolve_desktop_webview_url(api_base: &str) -> Result<WebviewUrl, Box<dyn std::error::Error>> {
   // Always serve the Dioxus 0.7 WASM Studio bundle from the embedded loopback
-  // engine at `http://127.0.0.1:<port>/ui/studio`. In packaged `custom-protocol`
+  // engine at `http://127.0.0.1:<port>/ui/notebooks`. In packaged `custom-protocol`
   // releases, `local_engine` reads the assets embedded by `tauri::generate_context!()`
   // via `app.asset_resolver()`, keeping `--base-path ui` asset URLs, same-origin
   // API/SSE calls, and strict CSP identical across `.app`, `--web`, and `yanshi-server`.
-  let studio_url: tauri::Url = format!("{api_base}/ui/studio").parse()?;
-  Ok(WebviewUrl::External(studio_url))
+  let notebook_url: tauri::Url = format!("{api_base}/ui/notebooks").parse()?;
+  Ok(WebviewUrl::External(notebook_url))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

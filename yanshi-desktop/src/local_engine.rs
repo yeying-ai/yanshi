@@ -860,7 +860,7 @@ pub fn build_local_router(state: LocalEngineState) -> Router {
 
 fn build_embedded_ui_router(state: LocalEngineState) -> Router {
   Router::new()
-    .route("/", get(|| async { Redirect::temporary("/ui/studio") }))
+    .route("/", get(redirect_desktop_home))
     .route("/ui", get(serve_ui_index))
     .route("/ui/", get(serve_ui_index))
     .route("/ui/*asset_path", get(serve_ui_asset))
@@ -1016,6 +1016,20 @@ fn redirect_with_query(path: &str, query: Option<&str>) -> Redirect {
     Some(q) => Redirect::temporary(&format!("{path}?{q}")),
     None => Redirect::temporary(path),
   }
+}
+
+async fn redirect_desktop_home(uri: axum::http::Uri) -> Redirect {
+  let studio_link = uri.query().is_some_and(|query| {
+    url::form_urlencoded::parse(query.as_bytes()).any(|(key, _)| key == "preset" || key == "run")
+  });
+  redirect_with_query(
+    if studio_link {
+      "/ui/studio"
+    } else {
+      "/ui/notebooks"
+    },
+    uri.query(),
+  )
 }
 
 async fn redirect_ui_dx_root(uri: axum::http::Uri) -> Redirect {
@@ -4636,7 +4650,7 @@ nodes:
         .headers()
         .get(header::LOCATION)
         .and_then(|v| v.to_str().ok()),
-      Some("/ui/studio")
+      Some("/ui/notebooks")
     );
 
     let dx_redirect = client

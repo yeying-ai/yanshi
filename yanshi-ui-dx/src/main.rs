@@ -174,7 +174,7 @@ fn App() -> Element {
   });
   let mut api_token = use_signal(resolve_embedded_token);
   let mut model_drawer_open = use_signal(|| false);
-  let mut more_nav_open = use_signal(|| false);
+  let mut settings_open = use_signal(|| false);
   let mut cached_models = use_signal(Vec::<ModelConfigItem>::new);
   let mut ready_provider_badge = use_signal(|| None::<String>);
 
@@ -193,7 +193,7 @@ fn App() -> Element {
   }));
 
   let mut navigate = move |target: String| {
-    more_nav_open.set(false);
+    settings_open.set(false);
     push_browser_route(&target);
     let (path, search) = match target.split_once('?') {
       Some((p, s)) => (p, format!("?{s}")),
@@ -209,31 +209,16 @@ fn App() -> Element {
     cur_route,
     AppRoute::Console { .. } | AppRoute::RunCompare { .. }
   );
-  let is_run_create_active = matches!(cur_route, AppRoute::RunCreate);
-  let is_harness_active = matches!(
-    cur_route,
-    AppRoute::HarnessList | AppRoute::HarnessNew | AppRoute::HarnessDetail { .. }
-  );
-  let is_diagnostics_active = matches!(cur_route, AppRoute::Diagnostics);
-  let more_active_label: Option<&'static str> = if is_console_active {
-    Some("控制台")
-  } else if is_run_create_active {
-    Some("新建运行")
-  } else if is_harness_active {
-    Some("Harness")
-  } else {
-    None
-  };
   let cur_theme = theme();
   let theme_title = match &cur_theme {
     Theme::Light => "外观：浅色（点击切换深色）",
     Theme::Dark => "外观：深色（点击跟随系统）",
     Theme::System | Theme::Preset(_) => "外观：跟随系统（点击切换浅色）",
   };
-  let engine_title = if api_base.is_empty() {
-    "本地引擎已就绪"
+  let endpoint = if api_base.is_empty() {
+    "当前服务".to_string()
   } else {
-    "桌面本地引擎已连接"
+    api_base
   };
 
   rsx! {
@@ -247,38 +232,39 @@ fn App() -> Element {
       // Top navigation shell
       header { class: "sticky top-0 z-30 h-[52px] border-b border-border bg-card/95 backdrop-blur px-4 flex items-center justify-between gap-3",
         div { class: "flex items-center gap-4 min-w-0",
-          // Brand mark + subtle live engine dot
           button {
-            r#type: "button",
-            class: "flex items-center gap-2 shrink-0 text-left hover:opacity-85 transition-opacity cursor-pointer",
-            onclick: move |_| navigate("/ui/studio".to_string()),
-            span { class: "w-6 h-6 rounded-md bg-primary text-primary-foreground flex items-center justify-center shadow-xs",
+            r#type: "button", class: "flex items-center gap-2 text-base font-semibold tracking-tight",
+            "data-testid": "nav-home",
+            onclick: move |_| navigate("/ui/notebooks".to_string()),
+            svg { width: "28", height: "28", view_box: "0 0 28 28", fill: "none", stroke: "currentColor",
+              class: "text-primary", stroke_width: "2.6", stroke_linejoin: "round",
+              path { d: "M14 2 26 14 14 26 2 14Z M8 8l6 6 6-6 M14 14v11" }
+            }
+            "YanShi"
+          }
+          div { class: "h-5 w-px bg-border" }
+          // Primary workspaces
+          nav { class: "flex items-center gap-1", "aria-label": "主导航",
+            Button {
+              variant: if is_notebooks_active { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
+              size: ButtonSize::Sm,
+              class: "h-8 px-3 text-xs gap-1.5 font-medium".to_string(),
+              "data-testid": "nav-notebooks",
+              onclick: move |_| navigate("/ui/notebooks".to_string()),
               svg {
                 width: "14",
                 height: "14",
                 view_box: "0 0 24 24",
                 fill: "none",
                 stroke: "currentColor",
-                stroke_width: "2",
+                stroke_width: "1.75",
                 stroke_linecap: "round",
                 stroke_linejoin: "round",
-                rect { x: "3", y: "3", width: "7", height: "7", rx: "1.5" }
-                rect { x: "14", y: "3", width: "7", height: "7", rx: "1.5" }
-                rect { x: "14", y: "14", width: "7", height: "7", rx: "1.5" }
-                path { d: "M10 6.5h4M17.5 10v4M6.5 10v7.5H14" }
+                path { d: "M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20" }
               }
+              "笔记本"
             }
-            span { class: "text-sm font-semibold tracking-tight", "YanShi" }
-            span {
-              class: "w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0",
-              title: "{engine_title}",
-            }
-          }
 
-          div { class: "h-4 w-px bg-border/80 hidden sm:block" }
-
-          // Primary workspaces + More menu
-          nav { class: "flex items-center gap-1", "aria-label": "主导航",
             Button {
               variant: if is_studio_active { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
               size: ButtonSize::Sm,
@@ -299,214 +285,63 @@ fn App() -> Element {
                 circle { cx: "12", cy: "18", r: "2.5" }
                 path { d: "M8.5 6h7M7.2 8.2 10.8 15.8M16.8 8.2 13.2 15.8" }
               }
-              "工作流"
+              "工作流编排"
             }
             Button {
-              variant: if is_notebooks_active { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
-              size: ButtonSize::Sm,
-              class: "h-8 px-3 text-xs gap-1.5 font-medium".to_string(),
-              "data-testid": "nav-notebooks",
-              onclick: move |_| navigate("/ui/notebooks".to_string()),
-              svg {
-                width: "14",
-                height: "14",
-                view_box: "0 0 24 24",
-                fill: "none",
-                stroke: "currentColor",
-                stroke_width: "1.75",
-                stroke_linecap: "round",
-                stroke_linejoin: "round",
-                path { d: "M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20" }
+              variant: if is_console_active { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
+              size: ButtonSize::Sm, class: "h-8 px-3 text-xs gap-1.5".to_string(),
+              "data-testid": "nav-console", onclick: move |_| navigate("/ui/console".into()),
+              svg { width: "14", height: "14", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "1.75",
+                circle { cx: "12", cy: "12", r: "9" }
+                path { d: "M12 6v6l4 2" }
               }
-              "知识笔记本"
-            }
-
-            // More tools dropdown (Console / New Run / Harness)
-            div { class: "relative",
-              Button {
-                variant: if more_active_label.is_some() || more_nav_open() { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
-                size: ButtonSize::Sm,
-                class: "h-8 px-2.5 text-xs gap-1 text-muted-foreground hover:text-foreground".to_string(),
-                "data-testid": "nav-more-btn",
-                onclick: move |_| more_nav_open.set(!more_nav_open()),
-                if let Some(lbl) = more_active_label {
-                  span { class: "text-foreground font-medium", "更多 · {lbl}" }
-                } else {
-                  span { "更多" }
-                }
-                svg {
-                  width: "12",
-                  height: "12",
-                  view_box: "0 0 24 24",
-                  fill: "none",
-                  stroke: "currentColor",
-                  stroke_width: "2",
-                  stroke_linecap: "round",
-                  stroke_linejoin: "round",
-                  path { d: "m6 9 6 6 6-6" }
-                }
-              }
-
-              if more_nav_open() {
-                div {
-                  class: "fixed inset-0 z-40",
-                  onclick: move |_| more_nav_open.set(false),
-                }
-                div {
-                  class: "absolute left-0 top-full mt-1.5 z-50 w-48 rounded-lg border border-border bg-card p-1 shadow-lg space-y-0.5",
-                  role: "menu",
-                  button {
-                    r#type: "button",
-                    "data-testid": "nav-console",
-                    class: if is_console_active {
-                      "w-full flex items-center justify-between rounded-md bg-secondary px-2.5 py-1.5 text-xs font-medium text-foreground cursor-pointer"
-                    } else {
-                      "w-full flex items-center justify-between rounded-md hover:bg-accent px-2.5 py-1.5 text-xs text-foreground cursor-pointer"
-                    },
-                    onclick: move |_| navigate("/ui/console".to_string()),
-                    span { "运行控制台" }
-                    span { class: "text-[10px] text-muted-foreground", "Console" }
-                  }
-                  button {
-                    r#type: "button",
-                    "data-testid": "nav-runs-new",
-                    class: if is_run_create_active {
-                      "w-full flex items-center justify-between rounded-md bg-secondary px-2.5 py-1.5 text-xs font-medium text-foreground cursor-pointer"
-                    } else {
-                      "w-full flex items-center justify-between rounded-md hover:bg-accent px-2.5 py-1.5 text-xs text-foreground cursor-pointer"
-                    },
-                    onclick: move |_| navigate("/ui/runs/new".to_string()),
-                    span { "新建运行" }
-                    span { class: "text-[10px] text-muted-foreground", "YAML" }
-                  }
-                  button {
-                    r#type: "button",
-                    "data-testid": "nav-harness",
-                    class: if is_harness_active {
-                      "w-full flex items-center justify-between rounded-md bg-secondary px-2.5 py-1.5 text-xs font-medium text-foreground cursor-pointer"
-                    } else {
-                      "w-full flex items-center justify-between rounded-md hover:bg-accent px-2.5 py-1.5 text-xs text-foreground cursor-pointer"
-                    },
-                    onclick: move |_| navigate("/ui/harness/sessions".to_string()),
-                    span { "智能体会话" }
-                    span { class: "text-[10px] text-muted-foreground", "Harness" }
-                  }
-                }
-              }
+              "运行记录"
             }
           }
         }
-
-        // Right utility cluster: Model Config + Diagnostics icon + Theme cycle
-        div { class: "flex items-center gap-1.5 shrink-0",
+        div { class: "flex items-center gap-2",
           Button {
-            variant: ButtonVariant::Outline,
-            size: ButtonSize::Sm,
-            class: "h-8 px-2.5 text-xs gap-1.5".to_string(),
-            "data-testid": "open-model-config-btn",
-            onclick: move |_| model_drawer_open.set(true),
-            svg {
-              width: "13",
-              height: "13",
-              view_box: "0 0 24 24",
-              fill: "none",
-              stroke: "currentColor",
-              stroke_width: "1.75",
-              stroke_linecap: "round",
-              stroke_linejoin: "round",
-              path { d: "M12 20v-6M6 20V10M18 20v-4M12 10V4M6 6V4M18 12V4" }
-              circle { cx: "12", cy: "12", r: "2" }
-              circle { cx: "6", cy: "8", r: "2" }
-              circle { cx: "18", cy: "14", r: "2" }
-            }
-            span { "模型" }
-            if let Some(badge) = ready_provider_badge() {
-              span { class: "rounded bg-muted px-1.5 py-0.5 text-[10px] font-mono text-muted-foreground",
-                "{badge}"
-              }
-            }
+            variant: ButtonVariant::Ghost, size: ButtonSize::Sm,
+            "data-testid": "nav-more-btn", onclick: move |_| settings_open.set(true),
+            "设置与工具"
           }
-
-          Button {
-            variant: if is_diagnostics_active { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
-            size: ButtonSize::Sm,
-            class: "h-8 w-8 p-0 text-muted-foreground hover:text-foreground".to_string(),
-            "data-testid": "nav-diagnostics",
-            title: "系统诊断".to_string(),
-            "aria-label": "系统诊断".to_string(),
-            onclick: move |_| navigate("/ui/diagnostics".to_string()),
-            svg {
-              width: "15",
-              height: "15",
-              view_box: "0 0 24 24",
-              fill: "none",
-              stroke: "currentColor",
-              stroke_width: "1.75",
-              stroke_linecap: "round",
-              stroke_linejoin: "round",
-              path { d: "M22 12h-4l-3 9L9 3l-3 9H2" }
+        }
+      }
+      Dialog { open: Some(settings_open()), on_open_change: move |v| settings_open.set(v),
+        DialogOverlay {}
+        DialogContent { class: "max-w-md space-y-3".to_string(),
+          DialogTitle { "设置与工具" }
+          DialogDescription { "模型、连接和外观" }
+          div { class: "flex flex-wrap items-center gap-2",
+            Button { variant: ButtonVariant::Outline, "data-testid": "open-model-config-btn",
+              onclick: move |_| { settings_open.set(false); model_drawer_open.set(true); },
+              "模型设置"
+              if let Some(badge) = ready_provider_badge() { span { class: "text-xs text-muted-foreground", "{badge}" } }
             }
-          }
-
-          Button {
-            variant: ButtonVariant::Ghost,
-            size: ButtonSize::Sm,
-            class: "h-8 w-8 p-0 text-muted-foreground hover:text-foreground".to_string(),
-            "data-testid": "theme-toggle-btn",
-            title: theme_title.to_string(),
-            "aria-label": theme_title.to_string(),
-            onclick: move |_| {
-              let next = match theme() {
+            Button { variant: ButtonVariant::Outline, "data-testid": "theme-toggle-btn",
+              onclick: move |_| theme.set(match theme() {
                 Theme::Light => Theme::Dark,
                 Theme::Dark => Theme::System,
                 Theme::System | Theme::Preset(_) => Theme::Light,
-              };
-              theme.set(next);
-            },
-            match &cur_theme {
-              Theme::Light => rsx! {
-                svg {
-                  width: "15",
-                  height: "15",
-                  view_box: "0 0 24 24",
-                  fill: "none",
-                  stroke: "currentColor",
-                  stroke_width: "1.75",
-                  stroke_linecap: "round",
-                  stroke_linejoin: "round",
-                  circle { cx: "12", cy: "12", r: "4" }
-                  path { d: "M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" }
-                }
-              },
-              Theme::Dark => rsx! {
-                svg {
-                  width: "15",
-                  height: "15",
-                  view_box: "0 0 24 24",
-                  fill: "none",
-                  stroke: "currentColor",
-                  stroke_width: "1.75",
-                  stroke_linecap: "round",
-                  stroke_linejoin: "round",
-                  path { d: "M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" }
-                }
-              },
-              Theme::System | Theme::Preset(_) => rsx! {
-                svg {
-                  width: "15",
-                  height: "15",
-                  view_box: "0 0 24 24",
-                  fill: "none",
-                  stroke: "currentColor",
-                  stroke_width: "1.75",
-                  stroke_linecap: "round",
-                  stroke_linejoin: "round",
-                  rect { x: "2", y: "3", width: "20", height: "14", rx: "2" }
-                  path { d: "M8 21h8M12 17v4" }
-                }
-              },
+              }),
+              "{theme_title}"
             }
           }
+          label { class: "block text-xs", "连接 · {endpoint}"
+            input { class: "mt-1 w-full border rounded-md p-2", r#type: "password", autocomplete: "off",
+              placeholder: "API Token", value: api_token(), onchange: move |evt| api_token.set(evt.value()) }
+          }
+          Separator {}
+          div { class: "flex flex-wrap gap-1",
+            for (test_id, label, target) in [
+              ("nav-app", "运行模板", "/ui/app"), ("nav-runs-new", "新建运行", "/ui/runs/new"),
+              ("nav-harness", "智能体会话", "/ui/harness/sessions"), ("nav-diagnostics", "系统诊断", "/ui/diagnostics")
+            ] {
+              Button { key: "{test_id}", variant: ButtonVariant::Ghost, size: ButtonSize::Sm,
+                "data-testid": test_id, onclick: move |_| navigate(target.into()), "{label}" }
+            }
+          }
+          DialogClose { "完成" }
         }
       }
 
