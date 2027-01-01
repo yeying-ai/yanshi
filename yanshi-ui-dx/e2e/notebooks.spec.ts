@@ -10,6 +10,7 @@ test.describe('Content Studio (Dioxus 0.7) — /ui/notebooks lifecycle', () => {
     await page.goto(`${baseURL}/ui/notebooks`);
     await expect(page.getByTestId('notebook-workspace')).toBeVisible();
 
+    await page.getByTestId('nb-options').click();
     const uniqueTenant = `e2e-nb-${Date.now()}`;
     await page.getByTestId('nb-tenant-input').fill(uniqueTenant);
     if (apiToken) {
@@ -22,6 +23,7 @@ test.describe('Content Studio (Dioxus 0.7) — /ui/notebooks lifecycle', () => {
     await page.waitForURL(/\/ui\/notebooks\/[0-9a-f-]+$/i);
 
     // 2. Rename inline
+    await page.getByTestId('nb-options').click();
     await page.getByTestId('rename-notebook-btn').click();
     await page.getByTestId('rename-notebook-input').fill('Macrotidal Estuaries');
     await page.getByTestId('rename-notebook-save-btn').click();
@@ -75,6 +77,7 @@ test.describe('Content Studio (Dioxus 0.7) — /ui/notebooks lifecycle', () => {
     await expect(page.getByTestId('notebook-search-results')).toContainText('Mont-Saint-Michel');
 
     // 7. Delete notebook
+    await page.getByTestId('nb-options').click();
     await page.getByTestId('delete-notebook-btn').click();
     await expect(page.getByTestId('delete-notebook-dialog')).toBeVisible();
     await page.getByTestId('confirm-delete-notebook-btn').click();

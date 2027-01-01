@@ -235,6 +235,9 @@ pub fn NotebookWorkspacePage(
   // Top bar notebook CRUD & import/export
   let mut new_nb_title = use_signal(String::new);
   let mut create_nb_busy = use_signal(|| false);
+  let mut options_open = use_signal(|| false);
+  let mut adding_source = use_signal(|| false);
+  let mut confirm_remove = use_signal(String::new);
   let mut renaming_nb = use_signal(|| false);
   let mut rename_title_draft = use_signal(String::new);
   let mut rename_nb_busy = use_signal(|| false);
@@ -317,13 +320,20 @@ pub fn NotebookWorkspacePage(
     }
   }));
 
+  let mut list_generation = use_signal(|| 0u64);
   // Load notebooks list whenever tenant or api_token changes
   let list_tok = api_token.clone();
   let list_ten = tenant_id();
   use_effect(use_reactive((&list_tok, &list_ten), move |(tok, ten)| {
+    let request = list_generation.peek().wrapping_add(1);
+    list_generation.set(request);
     loading_list.set(true);
     spawn(async move {
-      match list_notebooks(&ten, &tok).await {
+      let result = list_notebooks(&ten, &tok).await;
+      if *list_generation.peek() != request {
+        return;
+      }
+      match result {
         Ok(list) => {
           let cur = selected_notebook_id.peek().clone();
           let next_sel = if !cur.is_empty() && list.iter().any(|n| n.id == cur) {
@@ -356,6 +366,15 @@ pub fn NotebookWorkspacePage(
       run_generation.set(next_gen);
       excluded_source_ids.set(HashSet::new());
       ask_thread.set(Vec::new());
+      confirm_remove.set(String::new());
+      adding_source.set(false);
+      ask_busy.set(false);
+      ask_draft.set(String::new());
+      plan_goal_draft.set(String::new());
+      chunk_dialog_open.set(false);
+      config_dialog_kind.set(None);
+      edit_source_open.set(false);
+      search_query.set(String::new());
       studio_plan.set(None);
       batch_selected_kinds.set(Vec::new());
       tracked_runs.set(Vec::new());
@@ -500,7 +519,7 @@ pub fn NotebookWorkspacePage(
           chunk_dialog_open.set(true);
         }
         Err(err) => error_banner.set(Some(format!(
-          "查询分块 {cid} 失败：{}",
+          "查询段落 {cid} 失败：{}",
           notebook_failure(&err)
         ))),
       }
@@ -806,9 +825,9 @@ pub fn NotebookWorkspacePage(
       .get(&chunk.source_id)
       .cloned()
       .unwrap_or_else(|| chunk.source_id.clone());
-    format!("原文分块阅读 · {src_title}")
+    format!("查看原文 · {src_title}")
   } else {
-    "原文分块阅读".to_string()
+    "查看原文".to_string()
   };
 
   let reader_idx = inspected_chunk().as_ref().and_then(|cur| {
@@ -823,9 +842,7 @@ pub fn NotebookWorkspacePage(
 
   rsx! {
     div { class: "flex flex-col h-[calc(100vh-53px)] overflow-hidden", "data-testid": "notebook-workspace",
-      // ── Top Notebook Toolbar ──────────────────────────────────────────────
-      div { class: "border-b border-border bg-card/60 px-4 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0",
-        div { class: "flex flex-wrap items-center gap-2",
+      div { class: "border-b border-border bg-card px-4 h-12 flex items-center gap-3 shrink-0", "data-testid": "notebook-toolbar",
           div { class: "w-56",
             NativeSelect {
               value: selected_notebook_id(),
@@ -848,6 +865,56 @@ pub fn NotebookWorkspacePage(
             }
           }
 
+          div { class: "flex-1" }
+          div { class: "w-48 rounded-md border border-input bg-background", "data-testid": "nb-model-combobox",
+            Combobox {
+              value: if model_name().is_empty() { None } else { Some(model_name()) },
+              open: Some(model_combo_open()),
+              allow_custom_value: true,
+              on_open_change: move |next| model_combo_open.set(next),
+              on_value_change: move |v: String| {
+                write_storage(NB_MODEL_STORAGE_KEY, &v);
+                model_name.set(v.clone());
+                model_query.set(v);
+              },
+              ComboboxInput {
+                value: model_query(),
+                placeholder: "模型 · 使用默认设置".to_string(),
+                class: "h-8 py-1 text-xs".to_string(),
+                "data-testid": "nb-model-input",
+                on_value_change: move |v: String| {
+                  model_query.set(v.clone());
+                  write_storage(NB_MODEL_STORAGE_KEY, &v);
+                  model_name.set(v);
+                  model_combo_open.set(true);
+                },
+                onfocus: move |_| model_combo_open.set(true),
+              }
+              ComboboxContent {
+                ComboboxList {
+                  for m in filtered_models {
+                    ComboboxItem { key: "{m}", value: "{m}", "{m}" }
+                  }
+                  ComboboxEmpty { "按 Enter 直接使用自定义模型名" }
+                }
+              }
+            }
+          }
+          Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm, "data-testid": "nb-options",
+            onclick: move |_| options_open.set(true),
+            "笔记本选项"
+          }
+          if !selected_notebook_id().is_empty() {
+            Button { size: ButtonSize::Sm, "data-testid": "nb-new",
+              onclick: move |_| options_open.set(true), "+ 新建 / 导入" }
+          }
+      }
+      Dialog { open: Some(options_open()), on_open_change: move |open| options_open.set(open),
+        DialogOverlay {}
+        DialogContent { class: "max-w-xl space-y-4 max-h-[85vh] overflow-y-auto".to_string(),
+          DialogTitle { "笔记本选项" }
+          DialogDescription { "{active_nb_title}" }
+          div { class: "flex items-center gap-2 flex-wrap",
           // Inline Create Notebook
           div { class: "flex items-center gap-1",
             div { class: "w-44",
@@ -887,9 +954,10 @@ pub fn NotebookWorkspacePage(
                         list.retain(|n| n.id != id);
                         list.insert(0, created);
                         notebooks.set(list);
+                        options_open.set(false);
                         selected_notebook_id.set(id.clone());
                         on_navigate.call(format!("/ui/notebooks/{}", encode_uri_component(&id)));
-                        notice_banner.set(Some(format!("已创建笔记本「{t}」，请添加资料来源。")));
+                        notice_banner.set(Some(format!("已创建笔记本「{t}」，请添加资料。")));
                       }
                       Err(err) => error_banner.set(Some(format!("创建笔记本失败：{}", notebook_failure(&err)))),
                     }
@@ -901,6 +969,68 @@ pub fn NotebookWorkspacePage(
             }
           }
 
+          // Portable JSON import
+          label { class: "inline-flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer border border-dashed border-border rounded-md px-2 py-1 hover:bg-accent/40",
+            input {
+              id: "nb-import-json-input",
+              r#type: "file",
+              accept: ".json,application/json",
+              class: "hidden",
+              onchange: {
+                let tok = api_token.clone();
+                let ten = tenant_id();
+                move |_| {
+                  let tok = tok.clone();
+                  let ten = ten.clone();
+                  import_busy.set(true);
+                  error_banner.set(None);
+                  spawn(async move {
+                    match read_input_file_bytes("nb-import-json-input").await {
+                      Ok(Some((fname, bytes))) => {
+                        match serde_json::from_slice::<serde_json::Value>(&bytes) {
+                          Ok(parsed) => match import_notebook_bundle(&parsed, &ten, &tok).await {
+                            Ok(imported) => {
+                              let nb = imported.notebook.clone();
+                              let id = nb.id.clone();
+                              let mut list = notebooks();
+                              list.retain(|n| n.id != id);
+                              list.insert(0, nb);
+                              notebooks.set(list);
+                              options_open.set(false);
+                              selected_notebook_id.set(id.clone());
+                              on_navigate.call(format!("/ui/notebooks/{}", encode_uri_component(&id)));
+                              let deliv = imported
+                                .imported_deliverables
+                                .filter(|n| *n > 0)
+                                .map(|n| format!("、{n} 份交付物已恢复"))
+                                .unwrap_or_default();
+                              notice_banner.set(Some(format!(
+                                "已导入笔记本「{}」（{} 份来源、{} 个段落{}）。",
+                                imported.notebook.title,
+                                imported.imported_sources,
+                                imported.imported_chunks,
+                                deliv
+                              )));
+                            }
+                            Err(err) => error_banner.set(Some(format!("导入笔记本失败：{}", notebook_failure(&err)))),
+                          },
+                          Err(_) => error_banner.set(Some(format!("文件「{fname}」不是合法的 JSON 笔记本包。"))),
+                        }
+                        clear_file_input("nb-import-json-input");
+                      }
+                      Ok(None) => {}
+                      Err(err) => error_banner.set(Some(err)),
+                    }
+                    import_busy.set(false);
+                  });
+                }
+              },
+            }
+            if import_busy() { "导入中…" } else { "导入 JSON" }
+          }
+
+          }
+          div { class: "flex items-center gap-2 flex-wrap",
           if active_notebook().is_some() {
             if renaming_nb() {
               div { class: "flex items-center gap-1",
@@ -943,7 +1073,7 @@ pub fn NotebookWorkspacePage(
                               }
                             }
                             notebooks.set(list);
-                            renaming_nb.set(false);
+                            renaming_nb.set(false); options_open.set(false);
                             notice_banner.set(Some(format!("已将笔记本重命名为「{new_title}」。")));
                           }
                           Err(err) => error_banner.set(Some(format!("重命名失败：{}", notebook_failure(&err)))),
@@ -1091,73 +1221,16 @@ pub fn NotebookWorkspacePage(
               variant: ButtonVariant::Destructive,
               size: ButtonSize::Sm,
               "data-testid": "delete-notebook-btn",
-              onclick: move |_| delete_dialog_open.set(true),
+              onclick: move |_| { options_open.set(false); delete_dialog_open.set(true); },
               "删除"
             }
           }
 
-          // Portable JSON import
-          label { class: "inline-flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer border border-dashed border-border rounded-md px-2 py-1 hover:bg-accent/40",
-            input {
-              id: "nb-import-json-input",
-              r#type: "file",
-              accept: ".json,application/json",
-              class: "hidden",
-              onchange: {
-                let tok = api_token.clone();
-                let ten = tenant_id();
-                move |_| {
-                  let tok = tok.clone();
-                  let ten = ten.clone();
-                  import_busy.set(true);
-                  error_banner.set(None);
-                  spawn(async move {
-                    match read_input_file_bytes("nb-import-json-input").await {
-                      Ok(Some((fname, bytes))) => {
-                        match serde_json::from_slice::<serde_json::Value>(&bytes) {
-                          Ok(parsed) => match import_notebook_bundle(&parsed, &ten, &tok).await {
-                            Ok(imported) => {
-                              let nb = imported.notebook.clone();
-                              let id = nb.id.clone();
-                              let mut list = notebooks();
-                              list.retain(|n| n.id != id);
-                              list.insert(0, nb);
-                              notebooks.set(list);
-                              selected_notebook_id.set(id.clone());
-                              on_navigate.call(format!("/ui/notebooks/{}", encode_uri_component(&id)));
-                              let deliv = imported
-                                .imported_deliverables
-                                .filter(|n| *n > 0)
-                                .map(|n| format!("、{n} 份交付物已恢复"))
-                                .unwrap_or_default();
-                              notice_banner.set(Some(format!(
-                                "已导入笔记本「{}」（{} 份来源、{} 个分块{}）。",
-                                imported.notebook.title,
-                                imported.imported_sources,
-                                imported.imported_chunks,
-                                deliv
-                              )));
-                            }
-                            Err(err) => error_banner.set(Some(format!("导入笔记本失败：{}", notebook_failure(&err)))),
-                          },
-                          Err(_) => error_banner.set(Some(format!("文件「{fname}」不是合法的 JSON 笔记本包。"))),
-                        }
-                        clear_file_input("nb-import-json-input");
-                      }
-                      Ok(None) => {}
-                      Err(err) => error_banner.set(Some(err)),
-                    }
-                    import_busy.set(false);
-                  });
-                }
-              },
-            }
-            if import_busy() { "导入中…" } else { "导入 JSON" }
-          }
-        }
 
-        // Right toolbar: tenant, model Combobox, cost limit, pane toggles
-        div { class: "flex flex-wrap items-center gap-2",
+          }
+          Separator {}
+          p { class: "text-xs font-semibold", "租户、访问令牌与预算上限（美元）" }
+          div { class: "flex items-center gap-2 flex-wrap",
           div { class: "w-24",
             Input {
               value: tenant_id(),
@@ -1178,40 +1251,6 @@ pub fn NotebookWorkspacePage(
               class: "h-8 text-xs".to_string(),
               "data-testid": "nb-token-input",
               on_value_change: move |v: String| on_token_change.call(v),
-            }
-          }
-          div { class: "w-48 rounded-md border border-input bg-background", "data-testid": "nb-model-combobox",
-            Combobox {
-              value: if model_name().is_empty() { None } else { Some(model_name()) },
-              open: Some(model_combo_open()),
-              allow_custom_value: true,
-              on_open_change: move |next| model_combo_open.set(next),
-              on_value_change: move |v: String| {
-                write_storage(NB_MODEL_STORAGE_KEY, &v);
-                model_name.set(v.clone());
-                model_query.set(v);
-              },
-              ComboboxInput {
-                value: model_query(),
-                placeholder: "模型 · 使用默认设置".to_string(),
-                class: "h-8 py-1 text-xs".to_string(),
-                "data-testid": "nb-model-input",
-                on_value_change: move |v: String| {
-                  model_query.set(v.clone());
-                  write_storage(NB_MODEL_STORAGE_KEY, &v);
-                  model_name.set(v);
-                  model_combo_open.set(true);
-                },
-                onfocus: move |_| model_combo_open.set(true),
-              }
-              ComboboxContent {
-                ComboboxList {
-                  for m in filtered_models {
-                    ComboboxItem { key: "{m}", value: "{m}", "{m}" }
-                  }
-                  ComboboxEmpty { "按 Enter 直接使用自定义模型名" }
-                }
-              }
             }
           }
           div { class: "w-24",
@@ -1253,6 +1292,11 @@ pub fn NotebookWorkspacePage(
             },
             "重置分栏"
           }
+          }
+          if let Some(msg) = error_banner() {
+            p { class: "text-xs text-destructive", "{msg}" }
+          }
+          Button { size: ButtonSize::Sm, onclick: move |_| options_open.set(false), "完成" }
         }
       }
 
@@ -1316,8 +1360,18 @@ pub fn NotebookWorkspacePage(
           }
         } else if selected_notebook_id().is_empty() {
           div { class: "h-full grid place-content-center text-center gap-3", "data-testid": "notebook-empty",
-            h1 { class: "text-2xl font-semibold", "第一份资料，从这里开始" }
-            p { class: "text-sm text-muted-foreground", "在上方新建或导入笔记本，添加资料后就能提问、查看引用和制作成品。" }
+            div { class: "flex items-center justify-center gap-3 text-primary mb-3",
+              {render_studio_icon("report")}
+              span { "────" }
+              {render_studio_icon("slides")}
+              {render_studio_icon("audio_overview")}
+            }
+            h1 { class: "text-2xl font-semibold", "新建你的第一本笔记" }
+            p { class: "text-sm text-muted-foreground", "放入报告、网页或录音，带着引用提问，再制作幻灯片和播客。" }
+            div { class: "flex justify-center mt-3",
+              Button { variant: ButtonVariant::Primary, "data-testid": "nb-new",
+                onclick: move |_| options_open.set(true), "新建或导入笔记本" }
+            }
           }
         } else {
           ResizablePanelGroup {
@@ -1334,12 +1388,21 @@ pub fn NotebookWorkspacePage(
               class: "flex flex-col h-full bg-card/30".to_string(),
               "data-testid": "notebook-left-pane",
               div { class: "flex-1 overflow-y-auto p-3 space-y-4",
-                // Source ingestion card
+                div { class: "flex items-center justify-between gap-1",
+                  h2 { class: "text-sm font-semibold", "资料来源" }
+                  if !cur_sources.is_empty() {
+                    Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm, "data-testid": "add-source",
+                      onclick: move |_| adding_source.set(!adding_source()),
+                      if adding_source() { "收起" } else { "+ 添加资料" }
+                    }
+                  }
+                }
+                if adding_source() || cur_sources.is_empty() {
                 Card {
                   CardHeader { class: "p-3 pb-2".to_string(),
-                    CardTitle { class: "text-sm".to_string(), "添加资料来源" }
+                    CardTitle { class: "text-sm".to_string(), "添加资料" }
                     CardDescription { class: "text-xs".to_string(),
-                      "支持文本、网页/ArXiv/GitHub URL、文档图片 OCR 及录音转写"
+                      "粘贴文本或链接，上传文档、图片或录音。"
                     }
                   }
                   CardContent { class: "p-3 pt-1 space-y-2.5".to_string(),
@@ -1348,7 +1411,7 @@ pub fn NotebookWorkspacePage(
                       on_value_change: move |v: String| ingest_tab.set(v),
                       TabsList { class: "grid grid-cols-4 h-8".to_string(),
                         TabsTrigger { value: "text".to_string(), class: "text-xs px-1".to_string(), "文本" }
-                        TabsTrigger { value: "url".to_string(), class: "text-xs px-1".to_string(), "URL" }
+                        TabsTrigger { value: "url".to_string(), class: "text-xs px-1".to_string(), "链接" }
                         TabsTrigger { value: "file".to_string(), class: "text-xs px-1".to_string(), "文档" }
                         TabsTrigger { value: "recording".to_string(), class: "text-xs px-1".to_string(), "录音" }
                       }
@@ -1527,6 +1590,7 @@ pub fn NotebookWorkspacePage(
                                       next_sources.push(created);
                                       sources.set(next_sources);
                                       source_title_draft.set(String::new());
+                                      adding_source.set(false);
                                       match tab.as_str() {
                                         "text" => source_text_draft.set(String::new()),
                                         "url" => source_url_draft.set(String::new()),
@@ -1534,7 +1598,7 @@ pub fn NotebookWorkspacePage(
                                         _ => clear_file_input("nb-upload-rec-input"),
                                       }
                                       notice_banner.set(Some(format!(
-                                        "来源「{created_title}」已提交后台分块与索引构建。"
+                                        "来源「{created_title}」正在处理。"
                                       )));
                                     }
                                     Err(err) => error_banner.set(Some(format!("添加来源失败：{}", notebook_failure(&err)))),
@@ -1545,18 +1609,19 @@ pub fn NotebookWorkspacePage(
                               });
                             }
                           },
-                          if ingest_busy() { "提交入库中…" } else { "添加资料来源" }
+                          if ingest_busy() { "添加中…" } else { "添加资料" }
                         }
                       }
                     }
                   }
                 }
 
+                }
                 // Sources list with scope checkboxes
                 div { class: "space-y-2",
                   div { class: "flex items-center justify-between gap-2",
                     span { class: "text-xs font-semibold text-foreground", "data-testid": "sources-scope-summary",
-                      "资料来源 ({selected_ready_count}/{ready_count} 已勾选)"
+                      "已选 {selected_ready_count}/{ready_count}"
                     }
                     if ready_count > 0 {
                       div { class: "flex items-center gap-1",
@@ -1587,7 +1652,7 @@ pub fn NotebookWorkspacePage(
 
                   if cur_sources.is_empty() {
                     p { class: "text-xs text-muted-foreground rounded border border-dashed border-border p-3 text-center",
-                      "暂无资料来源，请在上方添加文本、URL、文档或录音。"
+                      "添加资料后可在这里选择使用范围。"
                     }
                   } else {
                     ul { class: "space-y-2", "data-testid": "notebook-sources-list",
@@ -1682,15 +1747,15 @@ pub fn NotebookWorkspacePage(
                                               inspected_chunk.set(Some(first));
                                               chunk_dialog_open.set(true);
                                             } else {
-                                              notice_banner.set(Some(format!("来源「{}」尚无就绪文本分块。", s.title)));
+                                              notice_banner.set(Some(format!("来源「{}」尚无就绪文本段落。", s.title)));
                                             }
                                           }
-                                          Err(err) => error_banner.set(Some(format!("读取来源分块失败：{}", notebook_failure(&err)))),
+                                          Err(err) => error_banner.set(Some(format!("读取来源段落失败：{}", notebook_failure(&err)))),
                                         }
                                         browse_source_busy_id.set(None);
                                       });
                                     },
-                                    "阅读分块"
+                                    "查看原文"
                                   }
                                 }
                                 Button {
@@ -1757,7 +1822,7 @@ pub fn NotebookWorkspacePage(
                                               }
                                             }
                                             sources.set(list);
-                                            notice_banner.set(Some(format!("已重新提交「{title}」抓取与分块。")));
+                                            notice_banner.set(Some(format!("已重新提交「{title}」抓取与段落。")));
                                           }
                                           Err(err) => error_banner.set(Some(format!("重试入库失败：{}", notebook_failure(&err)))),
                                         }
@@ -1775,6 +1840,11 @@ pub fn NotebookWorkspacePage(
                                   "data-testid": "source-delete-{src.id}",
                                   onclick: move |_| {
                                     let s = src_for_delete.clone();
+                                    if confirm_remove() != s.id {
+                                      confirm_remove.set(s.id);
+                                      return;
+                                    }
+                                    confirm_remove.set(String::new());
                                     let tok = tok_del.clone();
                                     let ten = ten_del.clone();
                                     let nb_id = nb_del.clone();
@@ -1795,7 +1865,7 @@ pub fn NotebookWorkspacePage(
                                       deleting_source_id.set(None);
                                     });
                                   },
-                                  "删除"
+                                  if confirm_remove() == src.id { "确认删除" } else { "删除" }
                                 }
                               }
                             }
@@ -1810,11 +1880,11 @@ pub fn NotebookWorkspacePage(
 
                 // BM25 Search box
                 div { class: "space-y-2",
-                  Label { "BM25 原文检索" }
+                  Label { "搜索原文" }
                   div { class: "flex items-center gap-1.5",
                     Input {
                       value: search_query(),
-                      placeholder: "检索笔记本原文关键词…".to_string(),
+                      placeholder: "输入关键词…".to_string(),
                       class: "h-8 text-xs".to_string(),
                       "data-testid": "notebook-search-input",
                       on_value_change: move |v: String| search_query.set(v),
@@ -1837,7 +1907,7 @@ pub fn NotebookWorkspacePage(
                             return;
                           }
                           if matches!(&scope, Some(ids) if ids.is_empty()) {
-                            error_banner.set(Some("请至少勾选一份「已就绪」资料来源后再检索。".to_string()));
+                            error_banner.set(Some("请至少勾选一份「可用」资料来源后再检索。".to_string()));
                             return;
                           }
                           let tok = tok.clone();
@@ -1848,7 +1918,7 @@ pub fn NotebookWorkspacePage(
                           spawn(async move {
                             match search_notebook(&nb_id, &q, 6, scope.as_deref(), &ten, &tok).await {
                               Ok(hits) => search_hits.set(Some(hits)),
-                              Err(err) => error_banner.set(Some(format!("BM25 检索失败：{}", notebook_failure(&err)))),
+                              Err(err) => error_banner.set(Some(format!("搜索失败：{}", notebook_failure(&err)))),
                             }
                             search_busy.set(false);
                           });
@@ -1860,7 +1930,7 @@ pub fn NotebookWorkspacePage(
 
                   if let Some(hits) = search_hits() {
                     if hits.is_empty() {
-                      p { class: "text-xs text-muted-foreground", "未命中相关原文分块。" }
+                      p { class: "text-xs text-muted-foreground", "未命中相关原文段落。" }
                     } else {
                       div { class: "space-y-1.5", "data-testid": "notebook-search-results",
                         for hit in hits {
@@ -1891,7 +1961,7 @@ pub fn NotebookWorkspacePage(
                                     size: ButtonSize::Sm,
                                     class: "h-6 px-2 text-[11px]".to_string(),
                                     onclick: move |_| on_inspect_chunk.call(cid.clone()),
-                                    "查看分块"
+                                    "查看段落"
                                   }
                                   Button {
                                     variant: ButtonVariant::Ghost,
@@ -1952,11 +2022,11 @@ pub fn NotebookWorkspacePage(
               div { class: "border-b border-border px-4 py-2.5 flex items-center justify-between gap-2 shrink-0 bg-card/30",
                 div { class: "min-w-0",
                   div { class: "flex items-center gap-2",
-                    span { class: "text-sm font-semibold text-foreground", "源接地多轮问答（Grounded Ask）" }
+                    span { class: "text-sm font-semibold text-foreground", "资料问答" }
                     Badge { variant: BadgeVariant::Outline, "{selected_ready_count} 份来源" }
                   }
                   p { class: "text-[11px] text-muted-foreground truncate",
-                    "基于左侧已勾选资料分块作答并附带可点击原文引用，持久化保存至笔记本"
+                    "仅使用勾选的资料，点击引用查看原文。"
                   }
                 }
                 if !ask_thread().is_empty() {
@@ -2007,9 +2077,9 @@ pub fn NotebookWorkspacePage(
                         path { d: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" }
                       }
                     }
-                    p { class: "text-sm font-medium text-foreground", "围绕当前笔记本资料开始提问" }
+                    p { class: "text-sm font-medium text-foreground", "想了解哪些内容？" }
                     p { class: "text-xs text-muted-foreground max-w-md leading-relaxed",
-                      "支持连续追问与点击引用溯源原文；也可以直接在右侧 Studio 面板一键生成音频概览、演示文稿、视频概览、思维导图、报告、闪卡、测验或信息图。"
+                      "试试「这些资料的主要结论是什么？有哪些证据？」"
                     }
                   }
                 } else {
@@ -2069,7 +2139,7 @@ pub fn NotebookWorkspacePage(
                                   config_dialog_kind.set(Some(kind.clone()));
                                   notice_banner.set(Some(format!("已将该回答设为「{kind}」生成器的聚焦主题。")));
                                 },
-                                "设为生成器焦点"
+                                "用于制作"
                               }
                               Button {
                                 variant: ButtonVariant::Ghost,
@@ -2121,7 +2191,7 @@ pub fn NotebookWorkspacePage(
                   div { class: "flex-1",
                     Textarea {
                       value: ask_draft(),
-                      placeholder: "输入问题，基于已勾选资料发起溯源提问…".to_string(),
+                      placeholder: "向勾选的资料提问…".to_string(),
                       class: "min-h-16 text-xs bg-background".to_string(),
                       "data-testid": "notebook-ask-input",
                       on_value_change: move |v: String| ask_draft.set(v),
@@ -2144,7 +2214,7 @@ pub fn NotebookWorkspacePage(
                           return;
                         }
                         if selected_ready_count == 0 {
-                          error_banner.set(Some("请至少勾选一份「已就绪」资料来源参与问答。".to_string()));
+                          error_banner.set(Some("请至少勾选一份「可用」资料来源参与问答。".to_string()));
                           return;
                         }
                         let history = build_ask_history_payload(&ask_thread(), 8);
@@ -2167,7 +2237,10 @@ pub fn NotebookWorkspacePage(
                         ask_busy.set(true);
                         error_banner.set(None);
                         spawn(async move {
-                          match ask_notebook(&nb_id, &body, &ten, &tok).await {
+                          let generation = *run_generation.peek();
+                          let result = ask_notebook(&nb_id, &body, &ten, &tok).await;
+                          if generation != *run_generation.peek() { return; }
+                          match result {
                             Ok(parsed) => {
                               let mut thread = ask_thread();
                               thread.push(parsed);
@@ -2215,7 +2288,7 @@ pub fn NotebookWorkspacePage(
               "data-testid": "notebook-right-pane",
               div { class: "border-b border-border px-3 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0",
                 div { class: "flex items-center gap-2",
-                  span { class: "text-sm font-semibold text-foreground", "Studio" }
+                  span { class: "text-sm font-semibold text-foreground", "制作成品" }
                   Badge { variant: BadgeVariant::Secondary, "{STUDIO_GENERATORS.len()} 种" }
                 }
                 div { class: "flex items-center gap-1.5",
@@ -2478,7 +2551,7 @@ pub fn NotebookWorkspacePage(
                             return;
                           }
                           if selected_ready_count == 0 {
-                            error_banner.set(Some("请至少勾选一份「已就绪」资料来源后再执行 AI 规划。".to_string()));
+                            error_banner.set(Some("请至少勾选一份「可用」资料来源后再执行 AI 规划。".to_string()));
                             return;
                           }
                           let mut body = serde_json::json!({ "goal": goal, "max_items": 4 });
@@ -2667,6 +2740,11 @@ pub fn NotebookWorkspacePage(
                                   "data-testid": "artifact-delete-{art.id}",
                                   onclick: move |_| {
                                     let a = art_for_del.clone();
+                                    if confirm_remove() != a.id {
+                                      confirm_remove.set(a.id);
+                                      return;
+                                    }
+                                    confirm_remove.set(String::new());
                                     let tok = tok_del.clone();
                                     let ten = ten_del.clone();
                                     let nb_id = nb_del.clone();
@@ -2684,7 +2762,7 @@ pub fn NotebookWorkspacePage(
                                       deleting_artifact_id.set(None);
                                     });
                                   },
-                                  "移除"
+                                  if confirm_remove() == art.id { "确认移除" } else { "移除" }
                                 }
                               }
 
@@ -2783,7 +2861,7 @@ pub fn NotebookWorkspacePage(
         DialogContent { class: "max-w-xl space-y-3".to_string(), "data-testid": "edit-source-dialog",
           DialogTitle { "编辑资料来源" }
           DialogDescription {
-            "修改标题；对于文本笔记来源，可无损编辑原文并即时重建分块与 BM25 索引。"
+            "可以修改标题。编辑文本后，搜索结果会同步更新。"
           }
           div { class: "space-y-2.5",
             div { class: "space-y-1",
@@ -2867,7 +2945,7 @@ pub fn NotebookWorkspacePage(
                         edit_source_open.set(false);
                         editing_source.set(None);
                         notice_banner.set(Some(if text_changed {
-                          format!("已更新笔记「{utitle}」并即时重建分块与 BM25 索引。")
+                          format!("已更新笔记「{utitle}」并即时更新搜索结果。")
                         } else {
                           format!("已将来源重命名为「{utitle}」。")
                         }));
@@ -3053,7 +3131,7 @@ pub fn NotebookWorkspacePage(
         DialogContent { class: "max-w-md space-y-3".to_string(), "data-testid": "delete-notebook-dialog",
           DialogTitle { "确认删除笔记本" }
           DialogDescription {
-            "将永久删除笔记本「{active_nb_title}」及其关联资料分块与索引，此操作不可撤销。"
+            "将永久删除笔记本「{active_nb_title}」及其关联资料段落与索引，此操作不可撤销。"
           }
           div { class: "flex justify-end gap-2",
             DialogClose { "取消" }
