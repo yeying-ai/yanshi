@@ -75,16 +75,9 @@ LOCALE_META: dict[str, dict[str, Any]] = {
     "url": f"{SITE_URL}/",
     "og_locale": "zh_CN",
     "og_locale_alt": "en_US",
-    "title": "Yanshi 偃师 · Rust 确定性 DAG 工作流与智能体多模态内容生产引擎",
-    "description": (
-      "Yanshi（偃师）是基于 Rust 构建的开源确定性 DAG 工作流与原生智能体多模态内容生产引擎。"
-      "输入主题、网页、GitHub 仓库、学术 PDF 或音视频，一键生成原生可编辑 OOXML PPTX、"
-      "1080p 配音讲解视频、16:9 PDF、Excel 实验表、双人播客 MP3 与自校验 D2/Typst/TikZ 架构图。"
-    ),
-    "og_description": (
-      "把原始素材转化为可交付成品：原生可编辑 OOXML .pptx、1080p 配音讲解视频、"
-      "16:9 .pdf、.xlsx、双人播客 .mp3 与自校验 D2/Typst/TikZ 架构图。"
-    ),
+    "title": "YanShi 偃师 · 多模态笔记本与工作流编排",
+    "description": "导入文档、网页和录音，带着引用提问，再用可编辑的工作流制作演示文稿、播客与测验。支持桌面应用、Web 和 Rust CLI。",
+    "og_description": "导入文档、网页和录音，带着引用提问，再用可编辑的工作流制作演示文稿、播客与测验。支持桌面应用、Web 和 Rust CLI。",
     "image_alt": "Yanshi 偃师 — Rust 确定性 DAG 与多模态智能体内容生产引擎概览",
     "faqs": [
       (
@@ -114,17 +107,9 @@ LOCALE_META: dict[str, dict[str, Any]] = {
     "url": f"{SITE_URL}/en/",
     "og_locale": "en_US",
     "og_locale_alt": "zh_CN",
-    "title": "Yanshi · Deterministic DAG Workflow & Multimodal AI Agent Runtime in Rust",
-    "description": (
-      "Yanshi (偃师) is an open-source Rust runtime unifying deterministic DAG workflows "
-      "and autonomous AI agents — turning raw topics, GitHub repos, PDFs, and recordings "
-      "into native editable OOXML .pptx, 1080p narrated .mp4, 16:9 .pdf, .xlsx workbooks, "
-      ".mp3 podcasts, and verified D2/Typst/TikZ diagrams."
-    ),
-    "og_description": (
-      "Sources in, finished deliverables out: native editable OOXML .pptx, narrated 1080p .mp4, "
-      "16:9 .pdf, .xlsx, EBU R128 .mp3, and verified D2/Typst/TikZ diagrams on one Rust runtime."
-    ),
+    "title": "YanShi · Multimodal notebooks and workflows",
+    "description": "Ask questions with citations across documents, links and recordings. Edit a workflow and create slides, podcasts and quizzes in the desktop app, on the web or with the Rust CLI.",
+    "og_description": "Ask questions with citations across documents, links and recordings. Edit a workflow and create slides, podcasts and quizzes in the desktop app, on the web or with the Rust CLI.",
     "image_alt": "Yanshi (偃师) — Deterministic DAG & Multimodal AI Agent Runtime in Rust",
     "faqs": [
       (
@@ -634,6 +619,8 @@ def build_site() -> None:
   EN_OUT_DIR.mkdir(parents=True, exist_ok=True)
 
   shutil.copytree(LANDING_DIR, OUT_DIR, dirs_exist_ok=True)
+  recording = REPO_ROOT / "examples/applications/meeting-transcriber/fixtures/standup_sample.mp3"
+  shutil.copyfile(recording, OUT_DIR / "assets" / recording.name)
 
   template_html = (LANDING_DIR / "index.html").read_text(encoding="utf-8")
   (OUT_DIR / "index.html").write_text(
