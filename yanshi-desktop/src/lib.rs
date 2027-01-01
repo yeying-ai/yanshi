@@ -1,4 +1,4 @@
-//! Tauri v2 entry point for Yanshi Studio (Desktop + iOS + Android).
+//! Tauri v2 entry point for YanShi (Desktop + iOS + Android).
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use std::sync::Arc;
@@ -151,13 +151,13 @@ pub fn run() {
         "window.__YANSHI_API_BASE__ = {serialized_base}; window.__YANSHI_API_TOKEN__ = {serialized_token};"
       );
       let webview_url = resolve_desktop_webview_url(&api_base)?;
-      tracing::info!(api_base = %api_base, "Yanshi Studio desktop window initialized");
+      tracing::info!(api_base = %api_base, "YanShi desktop window initialized");
 
       let (width, height) = saved_window
         .as_ref()
         .map_or((1440.0, 900.0), |w| (w.width, w.height));
       let mut win_builder = WebviewWindowBuilder::new(app, "main", webview_url)
-        .title("Yanshi Studio · 可视化工作流调试与运行台")
+        .title("YanShi")
         .inner_size(width, height)
         .min_inner_size(960.0, 640.0)
         .initialization_script(&init_script);
@@ -202,7 +202,7 @@ pub fn run() {
     }
     Err(err) => {
       #[cfg(not(any(target_os = "android", target_os = "ios")))]
-      tracing::error!(error = %err, "failed to initialize Yanshi Studio desktop app");
+      tracing::error!(error = %err, "failed to initialize YanShi desktop app");
       std::process::exit(if err.to_string().is_empty() { 1 } else { 2 });
     }
   }

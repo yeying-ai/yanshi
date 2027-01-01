@@ -242,7 +242,7 @@ nodes:
           "deck": {
             "title": {{ deck_title | json_encode() }},
             "subtitle": "静态单态化 vs vtable 胖指针内存模型",
-            "author": "Yanshi Studio",
+            "author": "YanShi",
             "theme": {{ slide_theme | json_encode() }},
             "slides": [
               {

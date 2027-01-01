@@ -113,7 +113,7 @@ fn run_local_web_mode(bind: std::net::SocketAddr) -> Result<(), String> {
       .local_addr()
       .map_err(|err| format!("failed to inspect bound address: {err}"))?;
     let base = format!("http://{actual}");
-    println!("🚀 Yanshi Studio (Zero-Database Local Web Mode)");
+    println!("🚀 YanShi (Zero-Database Local Web Mode)");
     println!("   Studio DAG : {base}/ui/studio");
     println!("   Notebooks  : {base}/ui/notebooks");
     println!("   Harness    : {base}/ui/harness/sessions");

@@ -874,9 +874,9 @@ const DX_UI_STRICT_CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsa
 
 const UI_BUNDLE_MISSING_HTML: &str = r#"<!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><title>Yanshi Studio UI Not Built</title></head>
+<head><meta charset="utf-8"><title>YanShi UI Not Built</title></head>
 <body style="font-family:system-ui,sans-serif;max-width:44rem;margin:3rem auto;padding:0 1.25rem;line-height:1.6">
-  <h1>Yanshi Studio UI bundle not found</h1>
+  <h1>YanShi UI bundle not found</h1>
   <p>The Dioxus 0.7 WASM Web UI has not been built on this host yet.</p>
   <p>Build it once with <code>./yanshi-ui-dx/scripts/build.sh</code> or set <code>YANSHI_UI_DIR</code> to a built <code>yanshi-ui-dx/dist/public</code> directory.</p>
 </body>
@@ -4656,7 +4656,7 @@ nodes:
     let dx_dir = tempfile::tempdir().expect("dx tempdir");
     std::fs::write(
       dx_dir.path().join("index.html"),
-      "<!doctype html><html><head><title>Yanshi Studio</title></head><body><div id=\"main\"></div></body></html>",
+      "<!doctype html><html><head><title>YanShi</title></head><body><div id=\"main\"></div></body></html>",
     )
     .expect("write dx index");
     std::fs::create_dir_all(dx_dir.path().join("assets")).expect("mkdir dx assets");
@@ -4721,7 +4721,7 @@ nodes:
       );
       let html = res.text().await.expect("html text");
       assert!(
-        html.contains("Yanshi Studio"),
+        html.contains("YanShi"),
         "route {path} should serve Dioxus UI HTML"
       );
     }
@@ -5123,7 +5123,7 @@ nodes:
     let dx_dir = tempfile::tempdir().expect("dx tempdir");
     std::fs::write(
       dx_dir.path().join("index.html"),
-      "<!doctype html><html><head><title>Yanshi Studio</title></head><body><div id=\"main\"></div></body></html>",
+      "<!doctype html><html><head><title>YanShi</title></head><body><div id=\"main\"></div></body></html>",
     )
     .expect("write dx index");
     let _ui_env_guard = ScopedEnvVar::set("YANSHI_UI_DIR", dx_dir.path());

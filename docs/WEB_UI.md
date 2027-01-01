@@ -1,4 +1,4 @@
-# Yanshi Studio & Web UI (`yanshi-ui-dx` + `yanshi-desktop`)
+# YanShi & Web UI (`yanshi-ui-dx` + `yanshi-desktop`)
 
 `yanshi-ui-dx/` is Yanshi's cross-platform visual workflow studio, one-click
 deliverable runner, Notebook workspace, and run/Harness console — built purely
@@ -11,7 +11,7 @@ two deployment modes:
    `/usr/share/yanshi/ui` in Docker images) and served by `yanshi-server`
    (`yanshi-server/src/ui.rs`), requiring zero Node.js runtime or build chain in
    production.
-2. **Standalone Desktop App (`Yanshi Studio` via Tauri v2)** — packaged by
+2. **Standalone Desktop App (`YanShi` via Tauri v2)** — packaged by
    [`yanshi-desktop/`](../yanshi-desktop/) with an in-process loopback engine
    (`local_engine.rs`) that executes workflows directly against `yanshi-config` +
    `yanshi-core` with **zero PostgreSQL dependency**.
@@ -71,7 +71,7 @@ preserving query strings.
 
 ---
 
-## 2. Desktop App (`Yanshi Studio` — Tauri v2)
+## 2. Desktop App (`YanShi` — Tauri v2)
 
 [`yanshi-desktop/`](../yanshi-desktop/) embeds a local Axum loopback server
 (`local_engine.rs`) inside the native desktop process so users can run and debug
@@ -95,6 +95,13 @@ workflows offline without installing PostgreSQL:
 
 ### Build & Install on macOS
 
+Finish active work and quit the old app before upgrading. The installer checks
+the bundle ID and executable, then keeps the previous package in the printed
+`.YanShi-backup.*` directory next to `YanShi.app`. To roll back, quit the new
+app, move it aside, and move the saved app back. Both versions use
+`io.yanshi.studio`, `yanshi-studio` and the same `~/.yanshi/studio-runs` data.
+Use `--dest "$(mktemp -d)"` to stage a separate test installation.
+
 ```bash
 # Development mode (zero-Postgres desktop shell)
 ./yanshi-ui-dx/scripts/build.sh
@@ -103,7 +110,7 @@ cd yanshi-desktop && cargo tauri dev
 # Zero-Postgres local web mode in browser
 cargo run --manifest-path yanshi-desktop/Cargo.toml -- --web 127.0.0.1:18080
 
-# Build release Yanshi Studio.app and install into /Applications
+# Build release YanShi.app and install into /Applications
 ./scripts/install_desktop.sh --open
 
 # Re-stage an existing release build into /Applications without recompiling

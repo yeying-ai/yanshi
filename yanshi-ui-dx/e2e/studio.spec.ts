@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 
 const baseURL = process.env.BASE_URL ?? 'http://127.0.0.1:8080';
 
-test.describe('Yanshi Studio (Dioxus 0.7) — /ui/studio, redirects, strict CSP & diagnostics', () => {
+test.describe('YanShi (Dioxus 0.7) — /ui/studio, redirects, strict CSP & diagnostics', () => {
   test('redirects / and /ui-dx/* to canonical /ui/* and renders DAG Studio with zero CSP violations', async ({
     page,
     request,

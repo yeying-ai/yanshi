@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT"
 publish = false
-description = "Yanshi Studio Dioxus 0.7 + dioxus-shadcn 0.8 web frontend"
+description = "YanShi Dioxus 0.7 + dioxus-shadcn 0.8 web frontend"
 
 [dependencies]
 dioxus = { version = "0.7", features = ["web"] }

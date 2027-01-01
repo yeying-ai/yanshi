@@ -1,4 +1,4 @@
-//! Yanshi Studio Dioxus 0.7 + `dioxus-shadcn 0.8` frontend.
+//! YanShi Dioxus 0.7 + `dioxus-shadcn 0.8` frontend.
 //!
 //! Routes served under `/ui/*` (with `/ui-dx/*` prefix compatibility):
 //! - `/ui` or `/ui/studio` — Workflow Studio (Debug Mode, pure-Rust DAG canvas)
@@ -268,7 +268,7 @@ fn App() -> Element {
                 path { d: "M10 6.5h4M17.5 10v4M6.5 10v7.5H14" }
               }
             }
-            span { class: "text-sm font-semibold tracking-tight", "Yanshi Studio" }
+            span { class: "text-sm font-semibold tracking-tight", "YanShi" }
             span {
               class: "w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0",
               title: "{engine_title}",

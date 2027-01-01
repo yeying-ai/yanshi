@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capabilities for Yanshi Studio main window",
+  "description": "Default capabilities for YanShi main window",
   "windows": ["main"],
   "permissions": [
     "core:default"

@@ -1,4 +1,4 @@
-# Yanshi Studio Dioxus UI Playwright E2E
+# YanShi Dioxus UI Playwright E2E
 
 Browser smoke & lifecycle specs for `yanshi-ui-dx` (Dioxus 0.7 WASM) served under strict zero-eval CSP at `/ui/*`.
 

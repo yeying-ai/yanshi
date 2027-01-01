@@ -383,14 +383,14 @@ impl InstanceLockGuard {
           .and_then(|raw| serde_json::from_str::<InstanceLockMetadata>(&raw).ok());
         match holder {
           Some(info) => Err(format!(
-            "Another Yanshi Studio instance is already running (pid {}, mode '{}', started {}) sharing '{}'. Close the existing instance first.",
+            "Another YanShi instance is already running (pid {}, mode '{}', started {}) sharing '{}'. Close the existing instance first.",
             info.pid,
             info.mode,
             info.started_at,
             base_dir.display()
           )),
           None => Err(format!(
-            "Another Yanshi Studio instance already holds the lock at '{}'. Close the existing instance first.",
+            "Another YanShi instance already holds the lock at '{}'. Close the existing instance first.",
             lock_path.display()
           )),
         }
