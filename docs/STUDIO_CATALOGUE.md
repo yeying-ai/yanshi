@@ -20,7 +20,7 @@ downloadable deliverables through a deterministic five-stage pipeline
    (`typst`, `pandoc`, `ffmpeg`, `d2`, `lualatex`, `ContainerBackend` Python).
 5. **Artifacts** — first-class `FlowValue::File` outputs stored on disk with
    SHA-256 manifests, downloadable via CLI `--output-dir`, `/v1/runs/{id}/artifacts`,
-   Web Studio, or the `Yanshi Studio` desktop app.
+   Web Studio, or the `YanShi` desktop app.
 
 ---
 
@@ -178,7 +178,7 @@ Start `yanshi-server` and open:
   step through evaluated inputs/outputs, and preview rendered slides or media
   inline.
 
-### Desktop App (`Yanshi Studio` via Tauri v2)
+### Desktop App (`YanShi` via Tauri v2)
 
 `yanshi-desktop/` packages the full Studio and App Runner as a standalone
 desktop app with an in-process local execution engine (`local_engine.rs`) —
@@ -187,10 +187,10 @@ desktop app with an in-process local execution engine (`local_engine.rs`) —
 (`config/pricing.prod.yml`), and supports interactive `ask_user` HITL prompts
 offline.
 
-On macOS, build and install `Yanshi Studio.app` directly into `/Applications`:
+On macOS, build and install `YanShi.app` directly into `/Applications`:
 
 ```bash
-# Build release bundle and stage into /Applications/Yanshi Studio.app
+# Build release bundle and stage into /Applications/YanShi.app
 ./scripts/install_desktop.sh --open
 
 # Re-install an already built bundle without recompiling

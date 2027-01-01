@@ -13,7 +13,7 @@
   --card-foreground: oklch(0.141 0.005 285.823);
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.141 0.005 285.823);
-  --primary: oklch(0.21 0.006 285.885);
+  --primary: #076d67;
   --primary-foreground: oklch(0.985 0 0);
   --secondary: oklch(0.967 0.001 286.375);
   --secondary-foreground: oklch(0.21 0.006 285.885);
@@ -133,3 +133,15 @@
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
 }
+
+/* Keep notebook text legible on compact macOS windows. */
+[data-testid="notebook-workspace"] {
+  font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  background: color-mix(in srgb, var(--primary) 4%, var(--background));
+}
+[data-testid="notebook-workspace"] .text-xs {
+  font-size: 0.8125rem;
+  line-height: 1.45;
+}
+[data-testid="notebook-toolbar"] button { white-space: nowrap; }
+[data-testid="notebook-resizable-group"] { background: var(--card); }

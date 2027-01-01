@@ -305,6 +305,7 @@
           if (isSelected) {
             panel.removeAttribute("hidden");
           } else {
+            panel.querySelector("audio")?.pause();
             panel.setAttribute("hidden", "until-found");
           }
         }

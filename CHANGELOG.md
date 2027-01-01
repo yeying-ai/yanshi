@@ -175,6 +175,11 @@ _New entries go here. Will roll into the next tag (likely
 
 ### Fixed
 
+- Packaged macOS builds now serve the bundled UI from the authenticated loopback
+  engine, including WASM and deep links when no checkout exists. Restore the
+  draggable workflow canvas, minimap, Jinja editor, collapsible panels and
+  notebook generator shortcuts from the November desktop build.
+
 - **Eliminate `yanshi-tracing` async drain timing flake in `simple_tracing` example and collector tests.**
   Replaced the hardcoded `200ms` post-completion sleep in
   `yanshi-tracing/examples/simple_tracing.rs` (and fixed sleeps in
@@ -554,6 +559,14 @@ _New entries go here. Will roll into the next tag (likely
   `bfb5607`).
 
 ### Added
+
+- **YanShi notebooks on desktop and web.** The desktop opens the notebook
+  workspace. Select sources, ask questions with citations, choose formats or
+  request a plan, then edit each output on a shared canvas before submitting.
+  Progress and files recover after an interrupted event stream. The macOS
+  installer backs up the old Studio bundle and preserves the same app identity
+  and data directory. The bilingual homepage includes an example report,
+  editable slides, a sample meeting recording and installation instructions.
 
 - **Gemini native multi-speaker TTS (`multiSpeakerVoiceConfig` & 3.8+ `speechMetadata`), native PDF `document_source`, `render_audio` mastering upgrades, and `paper_podcast` / `paper_showcase` Studio generators (AK1–AK3).**
   - `yanshi-llm`: Extended `TtsRequest` with optional `speakers: Vec<SpeakerVoice>` and implemented Gemini native multi-speaker synthesis in `GoogleMediaProvider::synthesize` (supporting both Gemini 2.5 `multiSpeakerVoiceConfig` and Gemini 3.8+ per-turn `speechMetadata` speaker parts, registering `gemini-3.8-flash-tts` / `gemini-3.8-flash-lite-tts`), added Gemini 3.x / 4 `thinkingLevel` guards for structured JSON output, and added native PDF `inline_data`/`file_data` document attachment support across Gemini chat models.

@@ -1,4 +1,4 @@
-//! Tauri v2 entry point for Yanshi Studio (Desktop + iOS + Android).
+//! Tauri v2 entry point for YanShi (Desktop + iOS + Android).
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use std::sync::Arc;
@@ -91,13 +91,13 @@ fn position_is_on_any_monitor(app: &tauri::App, x: i32, y: i32) -> bool {
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn resolve_desktop_webview_url(api_base: &str) -> Result<WebviewUrl, Box<dyn std::error::Error>> {
-  if cfg!(feature = "custom-protocol") {
-    return Ok(WebviewUrl::App("index.html".into()));
-  }
-  // Default desktop route: loopback `/ui/studio`, which serves the built Dioxus
-  // WASM bundle (`yanshi-ui-dx/dist/public`) under strict CSP.
-  let studio_url: tauri::Url = format!("{api_base}/ui/studio").parse()?;
-  Ok(WebviewUrl::External(studio_url))
+  // Always serve the Dioxus 0.7 WASM Studio bundle from the embedded loopback
+  // engine at `http://127.0.0.1:<port>/ui/notebooks`. In packaged `custom-protocol`
+  // releases, `local_engine` reads the assets embedded by `tauri::generate_context!()`
+  // via `app.asset_resolver()`, keeping `--base-path ui` asset URLs, same-origin
+  // API/SSE calls, and strict CSP identical across `.app`, `--web`, and `yanshi-server`.
+  let notebook_url: tauri::Url = format!("{api_base}/ui/notebooks").parse()?;
+  Ok(WebviewUrl::External(notebook_url))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -112,8 +112,25 @@ pub fn run() {
           err.into()
         })?;
 
+      // The Tauri CLI enables tauri/custom-protocol directly. The optional
+      // feature on this crate is only a forwarding alias for cargo builds.
+      let embedded_ui_assets: Option<local_engine::EmbeddedUiAssetLookup> = if tauri::is_dev() {
+        None
+      } else {
+        let app_handle = app.handle().clone();
+        Some(Arc::new(move |rel_path: &str| {
+          app_handle
+            .asset_resolver()
+            .get_for_scheme(rel_path.to_string(), false)
+            .map(|asset| asset.bytes)
+        }))
+      };
+
       let (api_base, api_token, engine_state) = tauri::async_runtime::block_on(
-        local_engine::start_authenticated_loopback_engine_with_state(Some(base_dir.clone())),
+        local_engine::start_authenticated_loopback_engine_with_assets(
+          Some(base_dir.clone()),
+          embedded_ui_assets,
+        ),
       )
       .map_err(|err| -> Box<dyn std::error::Error> {
         tracing::error!(error = %err, "failed to start embedded loopback engine");
@@ -135,13 +152,13 @@ pub fn run() {
         "window.__YANSHI_API_BASE__ = {serialized_base}; window.__YANSHI_API_TOKEN__ = {serialized_token};"
       );
       let webview_url = resolve_desktop_webview_url(&api_base)?;
-      tracing::info!(api_base = %api_base, "Yanshi Studio desktop window initialized");
+      tracing::info!(api_base = %api_base, "YanShi desktop window initialized");
 
       let (width, height) = saved_window
         .as_ref()
         .map_or((1440.0, 900.0), |w| (w.width, w.height));
       let mut win_builder = WebviewWindowBuilder::new(app, "main", webview_url)
-        .title("Yanshi Studio · 可视化工作流调试与运行台")
+        .title("YanShi")
         .inner_size(width, height)
         .min_inner_size(960.0, 640.0)
         .initialization_script(&init_script);
@@ -186,7 +203,7 @@ pub fn run() {
     }
     Err(err) => {
       #[cfg(not(any(target_os = "android", target_os = "ios")))]
-      tracing::error!(error = %err, "failed to initialize Yanshi Studio desktop app");
+      tracing::error!(error = %err, "failed to initialize YanShi desktop app");
       std::process::exit(if err.to_string().is_empty() { 1 } else { 2 });
     }
   }

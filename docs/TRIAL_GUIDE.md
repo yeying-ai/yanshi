@@ -1,6 +1,28 @@
 # Yanshi 试用手册（Trial Guide）
 
-**版本基线**：2026-11-21（Content Studio **Y0–Y10** 及 **Z–AJ** 全闭环 + 单机多 Agent 工作流真并行与 `workflow run-batch` 本地跑批 + 19 个内置生成器 + 多源笔记本工作台 + Tauri 桌面端 `Yanshi Studio`）  
+<a id="install-yanshi"></a>
+
+## 安装 YanShi 并试用笔记本
+
+macOS 用户请先安装 Xcode 命令行工具、Rust 与 Python 3，保存工作并退出旧版。在仓库根目录运行以下命令。
+
+On macOS, install the Xcode command line tools, Rust and Python 3. Quit any running YanShi instance and run these commands from the repository root. The installer backs up the old app before replacing it.
+
+```bash
+rustup target add wasm32-unknown-unknown
+cargo install dioxus-cli --version 0.7.10 --locked
+cargo install tauri-cli --version '^2' --locked
+./scripts/install_desktop.sh --open
+```
+
+脚本会保留旧包，当前应用为 `/Applications/YanShi.app`。
+首次打开后新建笔记本，粘贴报告原文。选择模型后可以提问、查看引用，或输入目标并选择推荐组合。
+选中成品后点击「编辑工作流」，调整参数并运行。音频制作还需要语音合成模型和 FFmpeg。
+使用外部模型时，相关资料会提交给所选服务商。
+
+Open YanShi, create a notebook and paste a report. Choose a model to ask questions with citations, or select outputs and edit their workflow before running it. External models receive the selected content. Audio production requires a speech model and FFmpeg.
+
+**版本基线**：2027-01-01（Content Studio **Y0–Y10** 及 **Z–AJ** 全闭环 + 单机多 Agent 工作流真并行与 `workflow run-batch` 本地跑批 + 19 个内置生成器 + 多源笔记本工作台 + Tauri 桌面端 `YanShi`）
 **适用读者**：想在日常研发、论文研读、技术分享与多模态内容生产中直接使用 Yanshi 的开发者与创作者  
 **配套文档**：当前全景状态见 [`CURRENT_STATUS.md`](CURRENT_STATUS.md)；19 个内置工作流清单见 [`STUDIO_CATALOGUE.md`](STUDIO_CATALOGUE.md)
 
@@ -13,7 +35,7 @@
 | 状态 | 入口 / 路径 | 说明 |
 |:---:|---|---|
 | 🟢 | **Studio 生成器（19 套模板）** | `yanshi workflow run examples/generators/<name>.yml --output-dir out`，直出 `.pptx`、`.pdf`、`.mp4`、`.xlsx`、`.mp3`、`.svg`、`.html` |
-| 🟢 | **桌面端 `Yanshi Studio.app`（macOS / Windows / Linux）** | 免 PostgreSQL 零配置本地引擎，支持可视化单步调试、一键运行、内置 76 模型价格表与交互式问答卡片 |
+| 🟢 | **桌面端 `YanShi.app`（macOS）** | 免 PostgreSQL 零配置本地引擎，支持可视化单步调试、一键运行、内置 76 模型价格表与交互式问答卡片 |
 | 🟢 | **Web Studio（`/ui/notebooks` · `/ui/app` · `/ui/studio` · `/ui/console`）** | `yanshi-server` 内嵌前端，支持多源笔记本（含图片/扫描件 OCR）、模板运行、DAG 画布断点调试与 SSE 事件追踪 |
 | 🟢 | **本地并发 DAG 与批量编排（`workflow run / run-batch / resume / validate / debug`）** | 默认 `concurrent(8)` 调度、`FlowValue::File` 零 base64 流转、跨子工作流共享 `cost_limit_usd` 预算池与不重复计费断点续跑 |
 | 🟢 | **Skill + 并行工作流工具编排（`skill run / chat / validate`）** | 并发安全的 `[[workflows]]` 子工作流跨多核真并行执行（默认 `--max-concurrency 8`），内置双语 CJK BM25 知识检索 |
@@ -31,7 +53,7 @@
 cargo install --path yanshi-cli
 yanshi --help
 
-# （macOS 可选）一键构建并安装桌面端到 /Applications/Yanshi Studio.app
+# （macOS 可选）一键构建并安装桌面端到 /Applications/YanShi.app
 ./scripts/install_desktop.sh --open
 ```
 
@@ -103,7 +125,7 @@ yanshi workflow run examples/generators/backend_project_planner.yml \
   --output-dir out/order-spec
 ```
 
-> **提示**：在桌面端 `Yanshi Studio` 或 Web `/ui/app`、`/ui/studio` 中运行该模板时，画布与运行面板会自动弹出交互式问答卡片，回答后工作流无缝继续执行。
+> **提示**：在桌面端 `YanShi` 或 Web `/ui/app`、`/ui/studio` 中运行该模板时，画布与运行面板会自动弹出交互式问答卡片，回答后工作流无缝继续执行。
 
 ---
 
@@ -187,7 +209,7 @@ yanshi workflow run-batch \
 
 除了命令行，推荐打开可视化工作台体验**单步断点调试**与**一键应用运行**：
 
-1. **桌面端（零依赖推荐）**：直接启动 `/Applications/Yanshi Studio.app`（或先运行 `./yanshi-ui-dx/scripts/build.sh`，再执行 `cd yanshi-desktop && cargo tauri dev`）。
+1. **桌面端（零依赖推荐）**：直接启动 `/Applications/YanShi.app`（或先运行 `./yanshi-ui-dx/scripts/build.sh`，再执行 `cd yanshi-desktop && cargo tauri dev`）。
 2. **Web 端（网关模式）**：构建 `./yanshi-ui-dx/scripts/build.sh` 后运行 `cargo run -p yanshi-server`，浏览器打开：
    - `http://127.0.0.1:8080/ui/app` —— **App Runner**：表单化输入，一键并发生成并在线预览幻灯片、1080p 视频与 PDF。
    - `http://127.0.0.1:8080/ui/studio` —— **Studio 调试台**：在纯 Rust SVG+HTML 拓扑画布上拖拽添加节点（含 `illustration`、`figure`、`render_slides` 等）、勾选「每步暂停观测」或点击节点断点，在右侧实时检视求值后的 Input / Output 与内联媒体产物。

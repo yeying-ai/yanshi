@@ -10,6 +10,7 @@ use dioxus_shadcn::{
 };
 
 use crate::deliverable_viewer::AuthorizedMedia;
+use crate::jinja_editor::JinjaCodeEditor;
 use crate::studio_api::{
   DebugResumeOverrides, FlowDebugPause, NodeRuntimeTelemetry, extract_node_media_previews,
   parse_debug_override_object, unwrap_captured_flow_json,
@@ -210,6 +211,7 @@ pub fn NodeConfigEditor(
   let mut draft = use_signal(|| create_node_editor_draft(&node));
   let mut local_error = use_signal(|| None::<String>);
   let mut saved_toast = use_signal(|| false);
+  let mut advanced_open = use_signal(|| false);
 
   let node_for_effect = node.clone();
   use_effect(use_reactive((&node_sig,), move |_| {
@@ -221,6 +223,20 @@ pub fn NodeConfigEditor(
   let other_nodes: Vec<InspectedNode> = all_nodes.into_iter().filter(|c| c.id != node.id).collect();
 
   let cur_draft = draft();
+  let available_deps: Vec<String> = other_nodes
+    .iter()
+    .map(|n| n.id.clone())
+    .filter(|id| !cur_draft.dependencies_draft.iter().any(|d| d == id))
+    .collect();
+  let extra_params_nonempty = {
+    let t = cur_draft.params_json_draft.trim();
+    !t.is_empty() && t != "{}"
+  };
+  let advanced_configured_count = cur_draft.mapping_rows.len()
+    + usize::from(cur_draft.quick_field.is_some() && extra_params_nonempty)
+    + usize::from(!cur_draft.run_if_draft.trim().is_empty())
+    + usize::from(!cur_draft.timeout_draft.trim().is_empty())
+    + usize::from(!cur_draft.retries_draft.trim().is_empty());
   let mut type_options: Vec<(String, String)> = node_palette()
     .into_iter()
     .map(|p| (p.node_type.to_string(), p.label.to_string()))
@@ -297,142 +313,79 @@ pub fn NodeConfigEditor(
         }
       }
 
-      // Dependencies pills
+      // Dependencies: active chips + clean dropdown to add (replaces 13-button wall)
       div { class: "space-y-1.5",
         div { class: "flex items-center justify-between text-xs",
-          span { class: "font-medium", "上游依赖节点 (dependencies)" }
-          span { class: "text-[11px] text-muted-foreground", "也可在画布点端口连线" }
+          span { class: "font-medium", "上游依赖" }
+          span { class: "text-[10px] text-muted-foreground", "也可在画布拖端口连线" }
         }
-        if other_nodes.is_empty() {
-          p { class: "text-xs text-muted-foreground", "当前画布仅有 1 个节点，添加更多节点后可配置依赖。" }
+        if cur_draft.dependencies_draft.is_empty() {
+          p { class: "text-[11px] text-muted-foreground", "无上游依赖（起始节点）" }
         } else {
           div { class: "flex flex-wrap gap-1.5",
-            for cand in &other_nodes {
+            for dep_id in cur_draft.dependencies_draft.clone() {
               {
-                let cid = cand.id.clone();
-                let checked = cur_draft.dependencies_draft.iter().any(|d| d == &cid);
+                let dep_rm = dep_id.clone();
                 rsx! {
-                  Button {
-                    key: "dep-{cid}",
-                    variant: if checked { ButtonVariant::Secondary } else { ButtonVariant::Outline },
-                    size: ButtonSize::Sm,
-                    class: "h-6 px-2 text-[11px] font-mono".to_string(),
-                    disabled: !editable,
-                    onclick: move |_| {
-                      let mut next = draft.peek().clone();
-                      if let Some(pos) = next.dependencies_draft.iter().position(|d| d == &cid) {
-                        next.dependencies_draft.remove(pos);
-                      } else {
-                        next.dependencies_draft.push(cid.clone());
+                  span {
+                    key: "dep-chip-{dep_id}",
+                    class: "inline-flex items-center gap-1 rounded-md border border-border bg-secondary/70 px-2 py-0.5 text-[11px] font-mono text-foreground",
+                    span { "{dep_id}" }
+                    if editable {
+                      button {
+                        r#type: "button",
+                        class: "text-muted-foreground hover:text-destructive transition-colors cursor-pointer",
+                        title: "移除此上游依赖".to_string(),
+                        onclick: move |_| {
+                          let mut next = draft.peek().clone();
+                          next.dependencies_draft.retain(|d| d != &dep_rm);
+                          draft.set(next);
+                          saved_toast.set(false);
+                        },
+                        "×"
                       }
-                      draft.set(next);
-                      saved_toast.set(false);
-                    },
-                    if checked { "✓ {cand.id}" } else { "+ {cand.id}" }
+                    }
                   }
                 }
               }
             }
           }
         }
-      }
-
-      // Dynamic input_mapping rows
-      div { class: "space-y-1.5",
-        div { class: "flex items-center justify-between text-xs",
-          span { class: "font-medium", "输入字段映射 (input_mapping)" }
-          if editable {
-            Button {
-              variant: ButtonVariant::Ghost,
-              size: ButtonSize::Sm,
-              class: "h-6 px-2 text-[11px]".to_string(),
-              onclick: move |_| {
+        if editable && !available_deps.is_empty() {
+          NativeSelect {
+            size: NativeSelectSize::Sm,
+            class: "h-7 text-xs".to_string(),
+            "data-testid": "node-config-add-dep-select",
+            on_value_change: move |v: String| {
+              if !v.is_empty() {
                 let mut next = draft.peek().clone();
-                let first_up = next
-                  .dependencies_draft
-                  .first()
-                  .cloned()
-                  .or_else(|| other_first_id.clone());
-                let expr = match first_up {
-                  Some(up) => format!("{{{{ nodes.{up}.outputs.output }}}}"),
-                  None => "{{ inputs.topic }}".to_string(),
-                };
-                let key = format!("arg_{}", next.mapping_rows.len() + 1);
-                next.mapping_rows.push(MappingRowDraft { key, expr });
+                if !next.dependencies_draft.iter().any(|d| d == &v) {
+                  next.dependencies_draft.push(v);
+                }
                 draft.set(next);
                 saved_toast.set(false);
-              },
-              "+ 新增映射项"
-            }
-          }
-        }
-        if cur_draft.mapping_rows.is_empty() {
-          p { class: "text-xs text-muted-foreground", "暂无显式字段映射（节点直接读取全局 inputs 或静态参数）。" }
-        } else {
-          div { class: "space-y-1.5",
-            for (idx, row) in cur_draft.mapping_rows.iter().enumerate() {
-              div { key: "map-{idx}", class: "flex items-center gap-1.5",
-                Input {
-                  class: "h-7 text-xs font-mono w-28 shrink-0".to_string(),
-                  placeholder: "字段名".to_string(),
-                  disabled: !editable,
-                  value: row.key.clone(),
-                  on_value_change: move |v: String| {
-                    let mut next = draft.peek().clone();
-                    if let Some(r) = next.mapping_rows.get_mut(idx) {
-                      r.key = v;
-                    }
-                    draft.set(next);
-                    saved_toast.set(false);
-                  },
-                }
-                span { class: "text-xs text-muted-foreground", "←" }
-                Input {
-                  class: "h-7 text-xs font-mono flex-1".to_string(),
-                  placeholder: "{{ nodes.prev.outputs.output }}".to_string(),
-                  disabled: !editable,
-                  value: row.expr.clone(),
-                  on_value_change: move |v: String| {
-                    let mut next = draft.peek().clone();
-                    if let Some(r) = next.mapping_rows.get_mut(idx) {
-                      r.expr = v;
-                    }
-                    draft.set(next);
-                    saved_toast.set(false);
-                  },
-                }
-                if editable {
-                  Button {
-                    variant: ButtonVariant::Ghost,
-                    size: ButtonSize::Sm,
-                    class: "h-7 w-7 p-0 text-xs text-destructive".to_string(),
-                    onclick: move |_| {
-                      let mut next = draft.peek().clone();
-                      if idx < next.mapping_rows.len() {
-                        next.mapping_rows.remove(idx);
-                      }
-                      draft.set(next);
-                      saved_toast.set(false);
-                    },
-                    "×"
-                  }
-                }
               }
+            },
+            NativeSelectOption { value: String::new(), selected: true, "+ 添加上游依赖节点…" }
+            for cid in available_deps {
+              NativeSelectOption { key: "add-dep-{cid}", value: cid.clone(), "{cid}" }
             }
           }
         }
       }
 
-      // Quick prompt / template editor
+      // Primary content editor (Prompt / Template / InputTemplate, or Parameters JSON if none)
       if let Some(qf) = cur_draft.quick_field {
         div { class: "space-y-1",
           label { class: "text-xs font-medium text-foreground block", "{qf.label()}" }
-          Textarea {
-            class: "min-h-[96px] text-xs font-mono".to_string(),
-            disabled: !editable,
+          JinjaCodeEditor {
             value: cur_draft.quick_value.clone(),
-            "data-testid": "node-config-quick-textarea",
-            on_value_change: move |v: String| {
+            test_id: "node-config-quick-textarea".to_string(),
+            aria_label: qf.label().to_string(),
+            disabled: !editable,
+            min_height_px: 136,
+            max_height_px: 260,
+            on_change: move |v: String| {
               let mut next = draft.peek().clone();
               next.quick_value = v;
               draft.set(next);
@@ -440,76 +393,211 @@ pub fn NodeConfigEditor(
             },
           }
         }
-      }
-
-      // Additional parameters JSON
-      div { class: "space-y-1",
-        label { class: "text-xs font-medium text-foreground block",
-          if cur_draft.quick_field.is_some() {
-            "附加静态参数 JSON (parameters)"
-          } else {
-            "静态参数 JSON (parameters)"
-          }
-        }
-        Textarea {
-          class: "min-h-[84px] text-xs font-mono".to_string(),
-          disabled: !editable,
-          value: cur_draft.params_json_draft.clone(),
-          on_value_change: move |v: String| {
-            let mut next = draft.peek().clone();
-            next.params_json_draft = v;
-            draft.set(next);
-            saved_toast.set(false);
-          },
-        }
-      }
-
-      // run_if + timeout + retries
-      div { class: "space-y-2",
+      } else {
         div { class: "space-y-1",
-          label { class: "text-xs font-medium text-foreground block", "条件守卫 (run_if)" }
-          Input {
-            class: "h-8 text-xs font-mono".to_string(),
-            placeholder: "例如 {{ nodes.check.outputs.passed }}".to_string(),
+          label { class: "text-xs font-medium text-foreground block", "静态参数 JSON (parameters)" }
+          JinjaCodeEditor {
+            value: cur_draft.params_json_draft.clone(),
+            aria_label: "静态参数 JSON (parameters)".to_string(),
             disabled: !editable,
-            value: cur_draft.run_if_draft.clone(),
-            on_value_change: move |v: String| {
+            min_height_px: 120,
+            max_height_px: 240,
+            on_change: move |v: String| {
               let mut next = draft.peek().clone();
-              next.run_if_draft = v;
+              next.params_json_draft = v;
               draft.set(next);
               saved_toast.set(false);
             },
           }
         }
-        div { class: "grid grid-cols-2 gap-2",
-          div { class: "space-y-1",
-            label { class: "text-xs font-medium text-foreground block", "超时毫秒 (timeout_ms)" }
-            Input {
-              class: "h-8 text-xs font-mono".to_string(),
-              placeholder: "默认无额外限制".to_string(),
-              disabled: !editable,
-              value: cur_draft.timeout_draft.clone(),
-              on_value_change: move |v: String| {
-                let mut next = draft.peek().clone();
-                next.timeout_draft = v;
-                draft.set(next);
-                saved_toast.set(false);
-              },
+      }
+
+      // Collapsible Advanced Settings (input_mapping, extra JSON, run_if, timeout, retries)
+      div { class: "rounded-lg border border-border/80 bg-muted/15 overflow-hidden",
+        button {
+          r#type: "button",
+          "data-testid": "node-config-toggle-advanced",
+          class: "w-full flex items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-foreground hover:bg-muted/40 transition-colors cursor-pointer",
+          onclick: move |_| advanced_open.set(!advanced_open()),
+          div { class: "flex items-center gap-1.5",
+            svg {
+              width: "12",
+              height: "12",
+              view_box: "0 0 24 24",
+              fill: "none",
+              stroke: "currentColor",
+              stroke_width: "2",
+              stroke_linecap: "round",
+              stroke_linejoin: "round",
+              class: if advanced_open() { "rotate-90 transition-transform text-muted-foreground" } else { "transition-transform text-muted-foreground" },
+              path { d: "m9 18 6-6-6-6" }
             }
+            span { "高级设置" }
           }
-          div { class: "space-y-1",
-            label { class: "text-xs font-medium text-foreground block", "最大重试 (max_retries)" }
-            Input {
-              class: "h-8 text-xs font-mono".to_string(),
-              placeholder: "0".to_string(),
-              disabled: !editable,
-              value: cur_draft.retries_draft.clone(),
-              on_value_change: move |v: String| {
-                let mut next = draft.peek().clone();
-                next.retries_draft = v;
-                draft.set(next);
-                saved_toast.set(false);
-              },
+          if advanced_configured_count > 0 {
+            Badge { variant: BadgeVariant::Secondary, class: "text-[10px] h-5".to_string(), "已配置 {advanced_configured_count} 项" }
+          } else {
+            span { class: "text-[10px] text-muted-foreground", "映射 / 条件 / 重试" }
+          }
+        }
+
+        if advanced_open() {
+          div { class: "px-3 pb-3 pt-2 space-y-3 border-t border-border/60",
+            // Dynamic input_mapping rows
+            div { class: "space-y-1.5",
+              div { class: "flex items-center justify-between text-xs",
+                span { class: "font-medium", "输入字段映射 (input_mapping)" }
+                if editable {
+                  Button {
+                    variant: ButtonVariant::Ghost,
+                    size: ButtonSize::Sm,
+                    class: "h-6 px-2 text-[11px]".to_string(),
+                    onclick: move |_| {
+                      let mut next = draft.peek().clone();
+                      let first_up = next
+                        .dependencies_draft
+                        .first()
+                        .cloned()
+                        .or_else(|| other_first_id.clone());
+                      let expr = match first_up {
+                        Some(up) => format!("{{{{ nodes.{up}.outputs.output }}}}"),
+                        None => "{{ inputs.topic }}".to_string(),
+                      };
+                      let key = format!("arg_{}", next.mapping_rows.len() + 1);
+                      next.mapping_rows.push(MappingRowDraft { key, expr });
+                      draft.set(next);
+                      saved_toast.set(false);
+                    },
+                    "+ 新增映射"
+                  }
+                }
+              }
+              if cur_draft.mapping_rows.is_empty() {
+                p { class: "text-[11px] text-muted-foreground", "暂无显式字段映射（节点直接读取全局 inputs 或静态参数）。" }
+              } else {
+                div { class: "space-y-1.5",
+                  for (idx, row) in cur_draft.mapping_rows.iter().enumerate() {
+                    div { key: "map-{idx}", class: "flex items-center gap-1.5",
+                      Input {
+                        class: "h-7 text-xs font-mono w-24 shrink-0".to_string(),
+                        placeholder: "字段名".to_string(),
+                        disabled: !editable,
+                        value: row.key.clone(),
+                        on_value_change: move |v: String| {
+                          let mut next = draft.peek().clone();
+                          if let Some(r) = next.mapping_rows.get_mut(idx) {
+                            r.key = v;
+                          }
+                          draft.set(next);
+                          saved_toast.set(false);
+                        },
+                      }
+                      span { class: "text-xs text-muted-foreground", "←" }
+                      Input {
+                        class: "h-7 text-xs font-mono flex-1".to_string(),
+                        placeholder: "{{ nodes.prev.outputs.output }}".to_string(),
+                        disabled: !editable,
+                        value: row.expr.clone(),
+                        on_value_change: move |v: String| {
+                          let mut next = draft.peek().clone();
+                          if let Some(r) = next.mapping_rows.get_mut(idx) {
+                            r.expr = v;
+                          }
+                          draft.set(next);
+                          saved_toast.set(false);
+                        },
+                      }
+                      if editable {
+                        Button {
+                          variant: ButtonVariant::Ghost,
+                          size: ButtonSize::Sm,
+                          class: "h-7 w-7 p-0 text-xs text-destructive".to_string(),
+                          onclick: move |_| {
+                            let mut next = draft.peek().clone();
+                            if idx < next.mapping_rows.len() {
+                              next.mapping_rows.remove(idx);
+                            }
+                            draft.set(next);
+                            saved_toast.set(false);
+                          },
+                          "×"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+
+            // Additional parameters JSON (only nested here when primary quick_field is shown above)
+            if cur_draft.quick_field.is_some() {
+              div { class: "space-y-1",
+                label { class: "text-xs font-medium text-foreground block", "附加静态参数 JSON (parameters)" }
+                JinjaCodeEditor {
+                  value: cur_draft.params_json_draft.clone(),
+                  aria_label: "附加静态参数 JSON (parameters)".to_string(),
+                  disabled: !editable,
+                  min_height_px: 84,
+                  max_height_px: 180,
+                  on_change: move |v: String| {
+                    let mut next = draft.peek().clone();
+                    next.params_json_draft = v;
+                    draft.set(next);
+                    saved_toast.set(false);
+                  },
+                }
+              }
+            }
+
+            // run_if + timeout + retries
+            div { class: "space-y-2",
+              div { class: "space-y-1",
+                label { class: "text-xs font-medium text-foreground block", "条件守卫 (run_if)" }
+                Input {
+                  class: "h-8 text-xs font-mono".to_string(),
+                  placeholder: "例如 {{ nodes.check.outputs.passed }}".to_string(),
+                  disabled: !editable,
+                  value: cur_draft.run_if_draft.clone(),
+                  on_value_change: move |v: String| {
+                    let mut next = draft.peek().clone();
+                    next.run_if_draft = v;
+                    draft.set(next);
+                    saved_toast.set(false);
+                  },
+                }
+              }
+              div { class: "grid grid-cols-2 gap-2",
+                div { class: "space-y-1",
+                  label { class: "text-xs font-medium text-foreground block", "超时毫秒 (timeout_ms)" }
+                  Input {
+                    class: "h-8 text-xs font-mono".to_string(),
+                    placeholder: "默认无限制".to_string(),
+                    disabled: !editable,
+                    value: cur_draft.timeout_draft.clone(),
+                    on_value_change: move |v: String| {
+                      let mut next = draft.peek().clone();
+                      next.timeout_draft = v;
+                      draft.set(next);
+                      saved_toast.set(false);
+                    },
+                  }
+                }
+                div { class: "space-y-1",
+                  label { class: "text-xs font-medium text-foreground block", "最大重试 (max_retries)" }
+                  Input {
+                    class: "h-8 text-xs font-mono".to_string(),
+                    placeholder: "0".to_string(),
+                    disabled: !editable,
+                    value: cur_draft.retries_draft.clone(),
+                    on_value_change: move |v: String| {
+                      let mut next = draft.peek().clone();
+                      next.retries_draft = v;
+                      draft.set(next);
+                      saved_toast.set(false);
+                    },
+                  }
+                }
+              }
             }
           }
         }
@@ -533,10 +621,11 @@ pub fn NodeConfigEditor(
       }
 
       if editable {
-        div { class: "flex flex-wrap items-center gap-2 pt-2 border-t border-border",
+        div { class: "flex flex-wrap items-center gap-2 pt-2.5 border-t border-border",
           Button {
             variant: ButtonVariant::Primary,
             size: ButtonSize::Sm,
+            class: "gap-1.5".to_string(),
             "data-testid": "apply-node-config-btn",
             onclick: move |_| {
               let current = draft.peek().clone();
@@ -549,21 +638,43 @@ pub fn NodeConfigEditor(
                 Err(err) => local_error.set(Some(err)),
               }
             },
-            "💾 同步到 YAML"
+            svg {
+              width: "13",
+              height: "13",
+              view_box: "0 0 24 24",
+              fill: "none",
+              stroke: "currentColor",
+              stroke_width: "2",
+              stroke_linecap: "round",
+              stroke_linejoin: "round",
+              polyline { points: "20 6 9 17 4 12" }
+            }
+            "应用到工作流"
           }
           if saved_toast() {
             span { class: "text-xs text-emerald-600 dark:text-emerald-400 font-medium",
-              "✓ 已同步至 YAML 与画布"
+              "已同步"
             }
           }
           if let Some(del_cb) = on_delete_node {
             Button {
               variant: ButtonVariant::Ghost,
               size: ButtonSize::Sm,
-              class: "ml-auto text-destructive hover:text-destructive".to_string(),
+              class: "ml-auto text-destructive hover:text-destructive gap-1".to_string(),
               "data-testid": "delete-node-btn",
               onclick: move |_| del_cb.call(node_id_del.clone()),
-              "🗑 删除节点"
+              svg {
+                width: "13",
+                height: "13",
+                view_box: "0 0 24 24",
+                fill: "none",
+                stroke: "currentColor",
+                stroke_width: "1.75",
+                stroke_linecap: "round",
+                stroke_linejoin: "round",
+                path { d: "M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" }
+              }
+              "删除"
             }
           }
         }
@@ -720,35 +831,64 @@ pub fn NodeIoInspector(
           }
           h2 { class: "text-sm font-bold font-mono truncate", "{node.id}" }
         }
-        div { class: "flex items-center gap-1 shrink-0 flex-wrap justify-end",
+        div { class: "flex items-center gap-1 shrink-0",
+          Button {
+            variant: if has_breakpoint { ButtonVariant::Destructive } else { ButtonVariant::Outline },
+            size: ButtonSize::Sm,
+            class: "h-7 px-2 text-xs gap-1".to_string(),
+            onclick: move |_| on_toggle_breakpoint.call(nid_bp.clone()),
+            span {
+              class: if has_breakpoint {
+                "w-1.5 h-1.5 rounded-full bg-white"
+              } else {
+                "w-1.5 h-1.5 rounded-full border border-current"
+              }
+            }
+            if has_breakpoint { "已设断点" } else { "设断点" }
+          }
           if !in_drawer {
             if let Some(exp_cb) = on_expand_drawer {
               Button {
                 variant: ButtonVariant::Ghost,
                 size: ButtonSize::Sm,
-                class: "h-7 px-2 text-xs".to_string(),
+                class: "h-7 w-7 p-0 text-muted-foreground hover:text-foreground".to_string(),
                 "data-testid": "inspector-expand-drawer-btn",
+                title: "放大到宽抽屉".to_string(),
                 onclick: move |_| exp_cb.call(()),
-                "⤢ 放大"
+                svg {
+                  width: "13",
+                  height: "13",
+                  view_box: "0 0 24 24",
+                  fill: "none",
+                  stroke: "currentColor",
+                  stroke_width: "1.75",
+                  stroke_linecap: "round",
+                  stroke_linejoin: "round",
+                  path { d: "M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" }
+                }
               }
             }
             if let Some(col_cb) = on_collapse_pane {
               Button {
                 variant: ButtonVariant::Ghost,
                 size: ButtonSize::Sm,
-                class: "h-7 px-2 text-xs".to_string(),
+                class: "h-7 w-7 p-0 text-muted-foreground hover:text-foreground".to_string(),
                 "data-testid": "inspector-collapse-pane-btn",
+                title: "收起节点面板".to_string(),
                 onclick: move |_| col_cb.call(()),
-                "收起"
+                svg {
+                  width: "13",
+                  height: "13",
+                  view_box: "0 0 24 24",
+                  fill: "none",
+                  stroke: "currentColor",
+                  stroke_width: "1.75",
+                  stroke_linecap: "round",
+                  stroke_linejoin: "round",
+                  path { d: "m9 18 6-6-6-6" }
+                }
               }
             }
-          }
-          Button {
-            variant: if has_breakpoint { ButtonVariant::Destructive } else { ButtonVariant::Outline },
-            size: ButtonSize::Sm,
-            class: "h-7 px-2 text-xs".to_string(),
-            onclick: move |_| on_toggle_breakpoint.call(nid_bp.clone()),
-            if has_breakpoint { "● 已设断点" } else { "○ 设断点" }
           }
         }
       }
@@ -946,14 +1086,14 @@ pub fn NodeIoInspector(
       }
 
       // 3-Tab Switcher
-      div { class: "flex items-center gap-1 px-3 py-2 border-b border-border", role: "tablist",
+      div { class: "flex items-center gap-1 px-3 py-1.5 border-b border-border bg-muted/15", role: "tablist",
         Button {
           variant: if cur_tab == InspectorTab::Io { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
           size: ButtonSize::Sm,
           class: "h-7 px-2.5 text-xs".to_string(),
           "data-testid": "inspector-tab-io",
           onclick: move |_| active_tab.set(InspectorTab::Io),
-          "运行 I/O 观测"
+          "运行 I/O"
         }
         Button {
           variant: if cur_tab == InspectorTab::Media { ButtonVariant::Secondary } else { ButtonVariant::Ghost },

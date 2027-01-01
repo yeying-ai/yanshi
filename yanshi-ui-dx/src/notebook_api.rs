@@ -245,6 +245,8 @@ pub struct RunStatusSummary {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TrackedGeneratorRun {
+  pub params: serde_json::Value,
+  pub failure: Option<String>,
   pub run_id: String,
   pub kind: String,
   pub status: String,
@@ -559,6 +561,62 @@ pub fn source_status_label(status: &str) -> &str {
   }
 }
 
+// Provider errors may contain headers or request bodies. Never echo them.
+pub fn notebook_failure(raw: &str) -> &'static str {
+  let text = raw.to_ascii_lowercase();
+  if text.contains("yanshi_generate_model")
+    || text.contains("unknown model")
+    || text.contains("model not found")
+  {
+    "请先选择模型，再重试。未配置时仍可添加资料和搜索原文。"
+  } else if ["api key", "api_key", "apikey", "missing key", "密钥"]
+    .iter()
+    .any(|key| text.contains(key))
+  {
+    "请在模型设置中检查服务商密钥，保存后重试。"
+  } else if text.contains("http 401") || text.contains("http 403") {
+    "连接未获授权，请检查访问令牌和权限。"
+  } else if text.contains("cost_limit") || text.contains("budget") {
+    "请核对本次制作的预算上限。"
+  } else if text.contains("ffmpeg") || text.contains("tts") {
+    "请检查语音模型和本机音视频工具。"
+  } else if text.contains("429") {
+    "请求过于频繁，请稍后重试。"
+  } else if text.contains("http 400") || text.contains("http 422") {
+    "请求未通过校验，请检查所选资料和参数。"
+  } else {
+    "服务未能完成请求，请检查连接或稍后重试。"
+  }
+}
+
+pub fn run_status_label(status: &str) -> &'static str {
+  match status {
+    "queued" | "pending" => "排队中",
+    "succeeded" | "completed" => "已完成",
+    "failed" => "失败",
+    "cancelled" | "canceled" => "已取消",
+    "reconnecting" => "重新连接中",
+    _ => "进行中",
+  }
+}
+
+// Concurrent requests can arrive in reverse order. Only the finishing run
+// owns its files, so an older snapshot cannot erase another run's results.
+pub fn merge_run_files(
+  gallery: &mut Vec<NotebookArtifact>,
+  run_id: &str,
+  files: Vec<NotebookArtifact>,
+) -> bool {
+  let mut found = false;
+  for file in files.into_iter().filter(|file| file.run_id == run_id) {
+    found = true;
+    if !gallery.iter().any(|known| known.id == file.id) {
+      gallery.push(file);
+    }
+  }
+  found
+}
+
 pub fn is_run_terminal(status: &str) -> bool {
   matches!(
     status.to_ascii_lowercase().as_str(),
@@ -587,185 +645,77 @@ pub struct GeneratorParamField {
 }
 
 #[derive(Clone, Copy, Debug)]
+pub struct ReportPreset {
+  pub id: &'static str,
+  pub label: &'static str,
+  pub description: &'static str,
+  pub focus: &'static str,
+  pub sections: &'static str,
+}
+
+pub const REPORT_PRESETS: &[ReportPreset] = &[
+  ReportPreset {
+    id: "briefing",
+    label: "研究简报",
+    description: "提炼核心结论、关键论据与行动建议，适合快速汇报",
+    focus: "撰写一份结构清晰的研究简报：提炼核心结论、关键支撑证据、潜在风险与可执行建议",
+    sections: "4",
+  },
+  ReportPreset {
+    id: "study_guide",
+    label: "学习指南",
+    description: "梳理知识框架、核心概念定义、易错点与复习提纲",
+    focus: "整理一份系统化的学习指南：覆盖知识结构图谱、关键术语定义、核心机制解析与重点复习提纲",
+    sections: "5",
+  },
+  ReportPreset {
+    id: "faq",
+    label: "常见问题 (FAQ)",
+    description: "围绕高频疑问以一问一答形式逐条给出溯源解答",
+    focus: "以常见问题与解答（FAQ）形式组织：提炼读者最关心的核心问题并结合原文证据逐条详答",
+    sections: "6",
+  },
+  ReportPreset {
+    id: "timeline",
+    label: "脉络时间线",
+    description: "按时间或演进阶段梳理关键事件、里程碑与因果关系",
+    focus: "按时间顺序或逻辑演进阶段梳理关键里程碑、核心转折点与前后因果脉络",
+    sections: "5",
+  },
+  ReportPreset {
+    id: "deep_dive",
+    label: "深度剖析综述",
+    description: "系统拆解底层原理、数据对比、局限性与争议观点",
+    focus: "进行深度技术与证据综述：拆解底层机制、关键数据对比、边界条件、局限性与不同视角",
+    sections: "6",
+  },
+];
+
+#[derive(Clone, Copy, Debug)]
 pub struct StudioGeneratorSpec {
   pub kind: &'static str,
+  pub short_title: &'static str,
   pub title: &'static str,
   pub deliverable_badge: &'static str,
   pub summary: &'static str,
+  pub is_core: bool,
   pub fields: &'static [GeneratorParamField],
 }
 
 pub const STUDIO_GENERATORS: &[StudioGeneratorSpec] = &[
   StudioGeneratorSpec {
-    kind: "report",
-    title: "溯源研究报告",
-    deliverable_badge: "MD · HTML · PDF",
-    summary: "规划章节大纲并并行撰写正文，自动附带来源分块引用脚注。",
-    fields: &[
-      GeneratorParamField {
-        key: "focus",
-        label: "报告聚焦主题",
-        kind: ParamFieldKind::Text,
-        default_str: "the main points, with their supporting evidence",
-        default_bool: false,
-      },
-      GeneratorParamField {
-        key: "sections",
-        label: "章节数量",
-        kind: ParamFieldKind::Number { min: 2, max: 10 },
-        default_str: "4",
-        default_bool: false,
-      },
-      GeneratorParamField {
-        key: "pdf",
-        label: "同时排版 PDF（需本机安装 pandoc 与 typst）",
-        kind: ParamFieldKind::Checkbox,
-        default_str: "false",
-        default_bool: false,
-      },
-    ],
-  },
-  StudioGeneratorSpec {
-    kind: "mindmap",
-    title: "结构化思维导图",
-    deliverable_badge: "SVG · PNG · 交互 HTML",
-    summary: "提炼多层级主题树，同时导出矢量图、高清位图与可折叠交互导图页。",
-    fields: &[
-      GeneratorParamField {
-        key: "focus",
-        label: "导图梳理主线",
-        kind: ParamFieldKind::Text,
-        default_str: "the main ideas and how they relate",
-        default_bool: false,
-      },
-      GeneratorParamField {
-        key: "depth",
-        label: "展开层级深度 (2–4)",
-        kind: ParamFieldKind::Number { min: 2, max: 5 },
-        default_str: "3",
-        default_bool: false,
-      },
-    ],
-  },
-  StudioGeneratorSpec {
-    kind: "flashcards",
-    title: "翻转记忆闪卡",
-    deliverable_badge: "交互 HTML · JSON",
-    summary: "按知识点生成一问一答记忆卡片，产出零依赖可点击翻转复习页。",
-    fields: &[
-      GeneratorParamField {
-        key: "focus",
-        label: "闪卡考察重点",
-        kind: ParamFieldKind::Text,
-        default_str: "the key facts and ideas",
-        default_bool: false,
-      },
-      GeneratorParamField {
-        key: "count",
-        label: "卡片张数 (5–30)",
-        kind: ParamFieldKind::Number { min: 3, max: 30 },
-        default_str: "12",
-        default_bool: false,
-      },
-    ],
-  },
-  StudioGeneratorSpec {
-    kind: "quiz",
-    title: "互动自测题库",
-    deliverable_badge: "自测 HTML · JSON",
-    summary: "生成带解析与出处引用的多项选择题，支持页面内即时判分与复盘。",
-    fields: &[
-      GeneratorParamField {
-        key: "focus",
-        label: "测验出题范围",
-        kind: ParamFieldKind::Text,
-        default_str: "the key facts and ideas",
-        default_bool: false,
-      },
-      GeneratorParamField {
-        key: "count",
-        label: "题目数量 (3–20)",
-        kind: ParamFieldKind::Number { min: 3, max: 20 },
-        default_str: "8",
-        default_bool: false,
-      },
-    ],
-  },
-  StudioGeneratorSpec {
-    kind: "infographic",
-    title: "核心指标信息长图",
-    deliverable_badge: "SVG · PNG",
-    summary: "浓缩关键数字指标、分栏要点与核心结论，渲染出版级视觉信息长图。",
-    fields: &[GeneratorParamField {
-      key: "focus",
-      label: "信息图突出重点",
-      kind: ParamFieldKind::Text,
-      default_str: "the key numbers and ideas",
-      default_bool: false,
-    }],
-  },
-  StudioGeneratorSpec {
-    kind: "data_table",
-    title: "结构化数据提取表",
-    deliverable_badge: "XLSX · CSV · 预览 HTML",
-    summary: "从资料原文中抽取对比维度、数值指标与结构化事实，附带逐行出处引用并导出电子表格。",
-    fields: &[
-      GeneratorParamField {
-        key: "focus",
-        label: "提取维度与对比重点",
-        kind: ParamFieldKind::Text,
-        default_str: "the key entities, metrics, comparisons, and structured facts",
-        default_bool: false,
-      },
-      GeneratorParamField {
-        key: "max_rows",
-        label: "最大提取行数 (5–50)",
-        kind: ParamFieldKind::Number { min: 5, max: 50 },
-        default_str: "20",
-        default_bool: false,
-      },
-    ],
-  },
-  StudioGeneratorSpec {
-    kind: "slides",
-    title: "演示文稿课件",
-    deliverable_badge: "PPTX · 矢量配图",
-    summary: "生成带演讲备注与自动渲染 SVG 示意图的结构化演示幻灯片（原生 PPTX / 16:9 PDF）。",
-    fields: &[
-      GeneratorParamField {
-        key: "focus",
-        label: "演示核心论点",
-        kind: ParamFieldKind::Text,
-        default_str: "the main ideas, for a general audience",
-        default_bool: false,
-      },
-      GeneratorParamField {
-        key: "slides",
-        label: "内容页数",
-        kind: ParamFieldKind::Number { min: 3, max: 20 },
-        default_str: "6",
-        default_bool: false,
-      },
-      GeneratorParamField {
-        key: "figure_languages",
-        label: "配图语言",
-        kind: ParamFieldKind::Text,
-        default_str: "svg",
-        default_bool: false,
-      },
-    ],
-  },
-  StudioGeneratorSpec {
     kind: "audio_overview",
+    short_title: "音频概览",
     title: "双人对话播客概览",
     deliverable_badge: "MP3 音频",
     summary: "编写主持人与嘉宾对谈台本，并行合成双声部语音并响度标准化拼接（需 TTS + ffmpeg）。",
+    is_core: true,
     fields: &[
       GeneratorParamField {
         key: "focus",
         label: "对谈讨论焦点",
         kind: ParamFieldKind::Text,
-        default_str: "the main ideas, in plain language",
+        default_str: "用通俗易懂的对谈方式梳理资料的核心观点与亮点",
         default_bool: false,
       },
       GeneratorParamField {
@@ -792,16 +742,49 @@ pub const STUDIO_GENERATORS: &[StudioGeneratorSpec] = &[
     ],
   },
   StudioGeneratorSpec {
+    kind: "slides",
+    short_title: "演示文稿",
+    title: "演示文稿课件",
+    deliverable_badge: "PPTX · 矢量配图",
+    summary: "生成带演讲备注与自动渲染 SVG 示意图的结构化演示幻灯片（原生 PPTX / 16:9 PDF）。",
+    is_core: true,
+    fields: &[
+      GeneratorParamField {
+        key: "focus",
+        label: "演示核心论点",
+        kind: ParamFieldKind::Text,
+        default_str: "提炼面向通用受众的核心观点、关键数据与结论",
+        default_bool: false,
+      },
+      GeneratorParamField {
+        key: "slides",
+        label: "内容页数",
+        kind: ParamFieldKind::Number { min: 3, max: 20 },
+        default_str: "6",
+        default_bool: false,
+      },
+      GeneratorParamField {
+        key: "figure_languages",
+        label: "配图语言",
+        kind: ParamFieldKind::Text,
+        default_str: "svg",
+        default_bool: false,
+      },
+    ],
+  },
+  StudioGeneratorSpec {
     kind: "video_overview",
+    short_title: "视频概览",
     title: "多镜头配音视频概览",
     deliverable_badge: "MP4 · SRT 字幕",
     summary: "编排分镜解说词，并行生成插画画面与旁白语音，合成软字幕 MP4 视频（需生图 + TTS + ffmpeg）。",
+    is_core: true,
     fields: &[
       GeneratorParamField {
         key: "focus",
         label: "视频讲解主线",
         kind: ParamFieldKind::Text,
-        default_str: "the main ideas, in plain language",
+        default_str: "以清晰直观的叙事主线讲解资料核心思想与关键事实",
         default_bool: false,
       },
       GeneratorParamField {
@@ -835,10 +818,154 @@ pub const STUDIO_GENERATORS: &[StudioGeneratorSpec] = &[
     ],
   },
   StudioGeneratorSpec {
+    kind: "mindmap",
+    short_title: "思维导图",
+    title: "结构化思维导图",
+    deliverable_badge: "SVG · PNG · 交互 HTML",
+    summary: "提炼多层级主题树，同时导出矢量图、高清位图与可折叠交互导图页。",
+    is_core: true,
+    fields: &[
+      GeneratorParamField {
+        key: "focus",
+        label: "导图梳理主线",
+        kind: ParamFieldKind::Text,
+        default_str: "梳理核心概念层级与知识点之间的关联脉络",
+        default_bool: false,
+      },
+      GeneratorParamField {
+        key: "depth",
+        label: "展开层级深度 (2–4)",
+        kind: ParamFieldKind::Number { min: 2, max: 5 },
+        default_str: "3",
+        default_bool: false,
+      },
+    ],
+  },
+  StudioGeneratorSpec {
+    kind: "report",
+    short_title: "报告",
+    title: "溯源研究报告",
+    deliverable_badge: "MD · HTML · PDF",
+    summary: "规划章节大纲并并行撰写正文，支持简报/学习指南/FAQ/时间线等体裁，附带原文分块引用。",
+    is_core: true,
+    fields: &[
+      GeneratorParamField {
+        key: "focus",
+        label: "报告聚焦主题",
+        kind: ParamFieldKind::Text,
+        default_str: "核心观点、支撑证据与关键结论",
+        default_bool: false,
+      },
+      GeneratorParamField {
+        key: "sections",
+        label: "章节数量",
+        kind: ParamFieldKind::Number { min: 2, max: 10 },
+        default_str: "4",
+        default_bool: false,
+      },
+      GeneratorParamField {
+        key: "pdf",
+        label: "同时排版 PDF（需本机安装 pandoc 与 typst）",
+        kind: ParamFieldKind::Checkbox,
+        default_str: "false",
+        default_bool: false,
+      },
+    ],
+  },
+  StudioGeneratorSpec {
+    kind: "flashcards",
+    short_title: "闪卡",
+    title: "翻转记忆闪卡",
+    deliverable_badge: "交互 HTML · JSON",
+    summary: "按知识点生成一问一答记忆卡片，产出零依赖可点击翻转复习页。",
+    is_core: true,
+    fields: &[
+      GeneratorParamField {
+        key: "focus",
+        label: "闪卡考察重点",
+        kind: ParamFieldKind::Text,
+        default_str: "核心事实、关键定义与高频考点",
+        default_bool: false,
+      },
+      GeneratorParamField {
+        key: "count",
+        label: "卡片张数 (5–30)",
+        kind: ParamFieldKind::Number { min: 3, max: 30 },
+        default_str: "12",
+        default_bool: false,
+      },
+    ],
+  },
+  StudioGeneratorSpec {
+    kind: "quiz",
+    short_title: "测验",
+    title: "互动自测题库",
+    deliverable_badge: "自测 HTML · JSON",
+    summary: "生成带解析与出处引用的多项选择题，支持页面内即时判分与复盘。",
+    is_core: true,
+    fields: &[
+      GeneratorParamField {
+        key: "focus",
+        label: "测验出题范围",
+        kind: ParamFieldKind::Text,
+        default_str: "核心知识点、概念辨析与关键结论",
+        default_bool: false,
+      },
+      GeneratorParamField {
+        key: "count",
+        label: "题目数量 (3–20)",
+        kind: ParamFieldKind::Number { min: 3, max: 20 },
+        default_str: "8",
+        default_bool: false,
+      },
+    ],
+  },
+  StudioGeneratorSpec {
+    kind: "infographic",
+    short_title: "信息图",
+    title: "核心指标信息长图",
+    deliverable_badge: "SVG · PNG",
+    summary: "浓缩关键数字指标、分栏要点与核心结论，渲染出版级视觉信息长图。",
+    is_core: true,
+    fields: &[GeneratorParamField {
+      key: "focus",
+      label: "信息图突出重点",
+      kind: ParamFieldKind::Text,
+      default_str: "核心数据指标、对比要点与关键洞察",
+      default_bool: false,
+    }],
+  },
+  StudioGeneratorSpec {
+    kind: "data_table",
+    short_title: "数据提取表",
+    title: "结构化数据提取表",
+    deliverable_badge: "XLSX · CSV · 预览 HTML",
+    summary: "从资料原文中抽取对比维度、数值指标与结构化事实，附带逐行出处引用并导出电子表格。",
+    is_core: false,
+    fields: &[
+      GeneratorParamField {
+        key: "focus",
+        label: "提取维度与对比重点",
+        kind: ParamFieldKind::Text,
+        default_str: "关键实体、定量指标、横向对比维度与结构化事实",
+        default_bool: false,
+      },
+      GeneratorParamField {
+        key: "max_rows",
+        label: "最大提取行数 (5–50)",
+        kind: ParamFieldKind::Number { min: 5, max: 50 },
+        default_str: "20",
+        default_bool: false,
+      },
+    ],
+  },
+  StudioGeneratorSpec {
     kind: "illustrated_slides",
+    short_title: "AI 插图课件",
     title: "AI 插图与架构图幻灯片",
     deliverable_badge: "HTML · PPTX · PDF",
     summary: "结合笔记本分块规划大纲、编译 D2 架构图与艺术指导插画，输出原生 OOXML 可编辑 PPTX 与 16:9 讲义 PDF。",
+    is_core: false,
     fields: &[
       GeneratorParamField {
         key: "focus",
@@ -872,9 +999,11 @@ pub const STUDIO_GENERATORS: &[StudioGeneratorSpec] = &[
   },
   StudioGeneratorSpec {
     kind: "tech_slides_video",
+    short_title: "演播级精讲",
     title: "1080p 演播级技术精讲视频",
     deliverable_badge: "MP4 · PPTX · PDF",
     summary: "围绕笔记本资料编排双栏渐进动画幻灯片与视线引导口播稿，合成毫秒级卡点 1080p 讲课视频与同步课件。",
+    is_core: false,
     fields: &[
       GeneratorParamField {
         key: "focus",
@@ -908,9 +1037,11 @@ pub const STUDIO_GENERATORS: &[StudioGeneratorSpec] = &[
   },
   StudioGeneratorSpec {
     kind: "debate_podcast_show",
+    short_title: "辩论电台",
     title: "三声线多智能体圆桌辩论电台",
     deliverable_badge: "MP3 · 思辨特刊 PDF",
     summary: "正方开拓派、反方审慎派与金牌主持人基于笔记本资料多轮真刀真枪辩论，混音输出广播级三声线播客与特刊 PDF。",
+    is_core: false,
     fields: &[
       GeneratorParamField {
         key: "focus",
@@ -944,6 +1075,16 @@ pub const STUDIO_GENERATORS: &[StudioGeneratorSpec] = &[
   },
 ];
 
+pub fn find_studio_generator(kind: &str) -> Option<&'static StudioGeneratorSpec> {
+  STUDIO_GENERATORS.iter().find(|s| s.kind == kind)
+}
+
+pub fn apply_report_preset(drafts: &mut GeneratorDraftMap, preset: &ReportPreset) {
+  let entry = drafts.entry("report".to_string()).or_default();
+  entry.insert("focus".to_string(), preset.focus.to_string());
+  entry.insert("sections".to_string(), preset.sections.to_string());
+}
+
 pub type GeneratorDraftMap = BTreeMap<String, BTreeMap<String, String>>;
 
 pub fn build_initial_generator_drafts() -> GeneratorDraftMap {
@@ -968,6 +1109,61 @@ pub fn build_initial_generator_drafts() -> GeneratorDraftMap {
   out
 }
 
+// Both the planner and manual selection enforce one entry per output kind.
+pub fn workflow_drafts(items: &[NotebookPlannedItem]) -> GeneratorDraftMap {
+  let mut drafts = build_initial_generator_drafts();
+  for item in items {
+    if let Some(params) = item.params.as_object() {
+      let fields = drafts.entry(item.kind.clone()).or_default();
+      for (key, value) in params {
+        fields.insert(
+          key.clone(),
+          value
+            .as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|| value.to_string()),
+        );
+      }
+    }
+  }
+  drafts
+}
+
+/// Apply just the fields the user changed. Planner-specific options and
+/// provider defaults on sibling tasks must survive an edit unchanged.
+pub fn edited_outputs(
+  items: &[NotebookPlannedItem],
+  drafts: &GeneratorDraftMap,
+) -> Result<Vec<NotebookPlannedItem>, String> {
+  let initial = workflow_drafts(items);
+  let mut outputs = items.to_vec();
+  for item in &mut outputs {
+    let Some(fields) = drafts.get(&item.kind) else {
+      continue;
+    };
+    if initial.get(&item.kind) == Some(fields) {
+      continue;
+    }
+    let spec =
+      find_studio_generator(&item.kind).ok_or_else(|| format!("未知格式 {}", item.kind))?;
+    let params = build_generator_params(spec, Some(fields))?;
+    if item.params.is_null() {
+      item.params = serde_json::json!({});
+    }
+    let target = item.params.as_object_mut().ok_or("制作参数格式有误")?;
+    for field in spec.fields {
+      if fields.get(field.key) != initial.get(&item.kind).and_then(|old| old.get(field.key)) {
+        if let Some(value) = params.get(field.key) {
+          target.insert(field.key.into(), value.clone());
+        } else {
+          target.remove(field.key);
+        }
+      }
+    }
+  }
+  Ok(outputs)
+}
+
 pub fn build_generator_params(
   spec: &StudioGeneratorSpec,
   raw: Option<&BTreeMap<String, String>>,
@@ -980,26 +1176,14 @@ pub fn build_generator_params(
         let checked = val.map(|v| v == "true").unwrap_or(field.default_bool);
         params.insert(field.key.to_string(), serde_json::Value::Bool(checked));
       }
-      ParamFieldKind::Number { .. } => {
+      ParamFieldKind::Number { min, max } => {
         let text = val.unwrap_or(field.default_str).trim();
-        let parsed = text.parse::<f64>().map_err(|_| {
-          format!(
-            "「{}」的参数「{}」必须是有效数字。",
-            spec.title, field.label
-          )
-        })?;
-        if !parsed.is_finite() {
-          return Err(format!(
-            "「{}」的参数「{}」必须是有效数字。",
-            spec.title, field.label
-          ));
-        }
-        let json_num = if parsed.fract() == 0.0 {
-          serde_json::json!(parsed as i64)
-        } else {
-          serde_json::json!(parsed)
-        };
-        params.insert(field.key.to_string(), json_num);
+        let parsed = text
+          .parse::<i64>()
+          .ok()
+          .filter(|n| (min..=max).contains(n))
+          .ok_or_else(|| format!("「{}」应为 {min} 到 {max} 之间的整数。", field.label))?;
+        params.insert(field.key.to_string(), parsed.into());
       }
       ParamFieldKind::Text => {
         let text = val.unwrap_or(field.default_str).trim();
@@ -1322,6 +1506,76 @@ mod tests {
   use super::*;
 
   #[test]
+  fn edit_output_keeps_sibling_params_and_unlisted_plan_fields() {
+    let items = vec![
+      NotebookPlannedItem {
+        kind: "slides".into(),
+        params: serde_json::json!({"slides":5, "focus":"组会", "theme":"navy"}),
+        reason: None,
+      },
+      NotebookPlannedItem {
+        kind: "audio_overview".into(),
+        params: serde_json::json!({"minutes":10}),
+        reason: None,
+      },
+    ];
+    let mut drafts = workflow_drafts(&items);
+    assert_eq!(drafts["slides"]["slides"], "5");
+    drafts
+      .get_mut("slides")
+      .unwrap()
+      .insert("slides".into(), "9".into());
+    let updated = edited_outputs(&items, &drafts).unwrap();
+    assert_eq!(updated[0].params["slides"], 9);
+    assert_eq!(updated[0].params["theme"], "navy");
+    assert_eq!(updated[1], items[1]);
+    assert_eq!(items[0].params["slides"], 5);
+    drafts
+      .get_mut("slides")
+      .unwrap()
+      .insert("slides".into(), "999".into());
+    assert!(edited_outputs(&items, &drafts).is_err());
+  }
+
+  #[test]
+  fn notebook_guidance_distinguishes_configuration_from_service_failures() {
+    for (raw, hint) in [
+      (
+        "HTTP 400: set `model`, or YANSHI_GENERATE_MODEL on the gateway",
+        "选择模型",
+      ),
+      ("provider api_key missing SECRET", "密钥"),
+      ("HTTP 401: Bearer SECRET", "连接"),
+      ("HTTP 500: {\"error\":\"SECRET\"}", "服务"),
+    ] {
+      let message = notebook_failure(raw);
+      assert!(message.contains(hint));
+      assert!(!message.contains("SECRET"));
+      assert!(!message.contains("HTTP"));
+    }
+  }
+
+  #[test]
+  fn parallel_completions_merge_only_their_own_files_once() {
+    let file = |id: &str, run: &str| NotebookArtifact {
+      id: id.into(),
+      run_id: run.into(),
+      ..Default::default()
+    };
+    let mut gallery = vec![];
+    let older = vec![file("old", "deleted"), file("quiz", "a")];
+    let newer = vec![file("quiz", "a"), file("cards", "b")];
+    assert!(!merge_run_files(&mut gallery, "b", older.clone()));
+    assert!(merge_run_files(&mut gallery, "b", newer));
+    assert!(merge_run_files(&mut gallery, "a", older.clone()));
+    assert!(merge_run_files(&mut gallery, "a", older));
+    assert_eq!(gallery, vec![file("cards", "b"), file("quiz", "a")]);
+    assert_eq!(run_status_label("cancelled"), "已取消");
+    assert_eq!(run_status_label("succeeded"), "已完成");
+    assert_eq!(run_status_label("failed"), "失败");
+  }
+
+  #[test]
   fn base64_encoder_matches_rfc4648_vectors() {
     assert_eq!(encode_base64(b""), "");
     assert_eq!(encode_base64(b"f"), "Zg==");
@@ -1408,14 +1662,33 @@ mod tests {
 
   #[test]
   fn generator_params_builder_validates_types() {
-    let drafts = build_initial_generator_drafts();
-    let spec = &STUDIO_GENERATORS[0]; // report
+    let mut drafts = build_initial_generator_drafts();
+    let spec = find_studio_generator("report").expect("report spec");
     let built = build_generator_params(spec, drafts.get(spec.kind)).expect("report params");
     assert_eq!(built.get("sections").and_then(|v| v.as_i64()), Some(4));
     assert_eq!(built.get("pdf").and_then(|v| v.as_bool()), Some(false));
 
+    let faq = REPORT_PRESETS
+      .iter()
+      .find(|p| p.id == "faq")
+      .expect("faq preset");
+    apply_report_preset(&mut drafts, faq);
+    let built_faq = build_generator_params(spec, drafts.get(spec.kind)).expect("faq params");
+    assert_eq!(built_faq.get("sections").and_then(|v| v.as_i64()), Some(6));
+    assert_eq!(
+      built_faq.get("focus").and_then(|v| v.as_str()),
+      Some(faq.focus)
+    );
+
     let mut bad = BTreeMap::new();
     bad.insert("sections".to_string(), "not-a-number".to_string());
     assert!(build_generator_params(spec, Some(&bad)).is_err());
+
+    let core_count = STUDIO_GENERATORS.iter().filter(|s| s.is_core).count();
+    let adv_count = STUDIO_GENERATORS.iter().filter(|s| !s.is_core).count();
+    assert_eq!(core_count, 8);
+    assert_eq!(adv_count, 4);
+    let unique_kinds: HashSet<&str> = STUDIO_GENERATORS.iter().map(|s| s.kind).collect();
+    assert_eq!(unique_kinds.len(), 12);
   }
 }

@@ -1,4 +1,4 @@
-//! Yanshi Studio Dioxus 0.7 + `dioxus-shadcn 0.8` frontend.
+//! YanShi Dioxus 0.7 + `dioxus-shadcn 0.8` frontend.
 //!
 //! Routes served under `/ui/*` (with `/ui-dx/*` prefix compatibility):
 //! - `/ui` or `/ui/studio` — Workflow Studio (Debug Mode, pure-Rust DAG canvas)
@@ -17,6 +17,7 @@ mod dag_canvas;
 mod deliverable_viewer;
 mod diagnostics_page;
 mod harness_pages;
+mod jinja_editor;
 mod model_config_drawer;
 mod node_inspector;
 mod notebook_api;
@@ -173,6 +174,7 @@ fn App() -> Element {
   });
   let mut api_token = use_signal(resolve_embedded_token);
   let mut model_drawer_open = use_signal(|| false);
+  let mut settings_open = use_signal(|| false);
   let mut cached_models = use_signal(Vec::<ModelConfigItem>::new);
   let mut ready_provider_badge = use_signal(|| None::<String>);
 
@@ -191,6 +193,7 @@ fn App() -> Element {
   }));
 
   let mut navigate = move |target: String| {
+    settings_open.set(false);
     push_browser_route(&target);
     let (path, search) = match target.split_once('?') {
       Some((p, s)) => (p, format!("?{s}")),
@@ -200,121 +203,145 @@ fn App() -> Element {
   };
 
   let cur_route = route();
+  let is_studio_active = matches!(cur_route, AppRoute::Studio { .. });
+  let is_notebooks_active = matches!(cur_route, AppRoute::Notebooks { .. });
+  let is_console_active = matches!(
+    cur_route,
+    AppRoute::Console { .. } | AppRoute::RunCompare { .. }
+  );
+  let cur_theme = theme();
+  let theme_title = match &cur_theme {
+    Theme::Light => "外观：浅色（点击切换深色）",
+    Theme::Dark => "外观：深色（点击跟随系统）",
+    Theme::System | Theme::Preset(_) => "外观：跟随系统（点击切换浅色）",
+  };
+  let endpoint = if api_base.is_empty() {
+    "当前服务".to_string()
+  } else {
+    api_base
+  };
 
   rsx! {
     document::Stylesheet { href: APP_CSS }
     ThemeController {
-      theme: theme(),
+      theme: cur_theme.clone(),
       on_theme_change: move |stored| theme.set(stored),
     }
 
     div { class: "min-h-screen bg-background text-foreground flex flex-col",
       // Top navigation shell
-      header { class: "sticky top-0 z-30 border-b border-border bg-card/90 backdrop-blur px-4 py-2 flex flex-wrap items-center justify-between gap-2",
-        div { class: "flex items-center gap-3 flex-wrap",
-          div { class: "flex items-center gap-2",
-            span { class: "text-sm font-semibold tracking-tight", "Yanshi Studio" }
-            Badge { variant: BadgeVariant::Secondary, "Dioxus" }
-            if !api_base.is_empty() {
-              Badge { variant: BadgeVariant::Outline, "Desktop Engine" }
+      header { class: "sticky top-0 z-30 h-[52px] border-b border-border bg-card/95 backdrop-blur px-4 flex items-center justify-between gap-3",
+        div { class: "flex items-center gap-4 min-w-0",
+          button {
+            r#type: "button", class: "flex items-center gap-2 text-base font-semibold tracking-tight",
+            "data-testid": "nav-home",
+            onclick: move |_| navigate("/ui/notebooks".to_string()),
+            svg { width: "28", height: "28", view_box: "0 0 28 28", fill: "none", stroke: "currentColor",
+              class: "text-primary", stroke_width: "2.6", stroke_linejoin: "round",
+              path { d: "M14 2 26 14 14 26 2 14Z M8 8l6 6 6-6 M14 14v11" }
             }
+            "YanShi"
           }
-
-          nav { class: "flex items-center gap-1 flex-wrap", "aria-label": "主导航",
+          div { class: "h-5 w-px bg-border" }
+          // Primary workspaces
+          nav { class: "flex items-center gap-1", "aria-label": "主导航",
             Button {
-              variant: if matches!(cur_route, AppRoute::Studio { mode: StudioPosture::Debug, .. }) { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
+              variant: if is_notebooks_active { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
               size: ButtonSize::Sm,
-              "data-testid": "nav-studio",
-              onclick: move |_| navigate("/ui/studio".to_string()),
-              "Studio"
-            }
-            Button {
-              variant: if matches!(cur_route, AppRoute::Studio { mode: StudioPosture::Release, .. }) { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
-              size: ButtonSize::Sm,
-              "data-testid": "nav-app",
-              onclick: move |_| navigate("/ui/app".to_string()),
-              "App"
-            }
-            Button {
-              variant: if matches!(cur_route, AppRoute::Notebooks { .. }) { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
-              size: ButtonSize::Sm,
+              class: "h-8 px-3 text-xs gap-1.5 font-medium".to_string(),
               "data-testid": "nav-notebooks",
               onclick: move |_| navigate("/ui/notebooks".to_string()),
-              "Notebooks"
+              svg {
+                width: "14",
+                height: "14",
+                view_box: "0 0 24 24",
+                fill: "none",
+                stroke: "currentColor",
+                stroke_width: "1.75",
+                stroke_linecap: "round",
+                stroke_linejoin: "round",
+                path { d: "M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20" }
+              }
+              "笔记本"
+            }
+
+            Button {
+              variant: if is_studio_active { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
+              size: ButtonSize::Sm,
+              class: "h-8 px-3 text-xs gap-1.5 font-medium".to_string(),
+              "data-testid": "nav-studio",
+              onclick: move |_| navigate("/ui/studio".to_string()),
+              svg {
+                width: "14",
+                height: "14",
+                view_box: "0 0 24 24",
+                fill: "none",
+                stroke: "currentColor",
+                stroke_width: "1.75",
+                stroke_linecap: "round",
+                stroke_linejoin: "round",
+                circle { cx: "6", cy: "6", r: "2.5" }
+                circle { cx: "18", cy: "6", r: "2.5" }
+                circle { cx: "12", cy: "18", r: "2.5" }
+                path { d: "M8.5 6h7M7.2 8.2 10.8 15.8M16.8 8.2 13.2 15.8" }
+              }
+              "工作流编排"
             }
             Button {
-              variant: if matches!(cur_route, AppRoute::Console { .. } | AppRoute::RunCompare { .. }) { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
-              size: ButtonSize::Sm,
-              "data-testid": "nav-console",
-              onclick: move |_| navigate("/ui/console".to_string()),
-              "Console"
-            }
-            Button {
-              variant: if matches!(cur_route, AppRoute::RunCreate) { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
-              size: ButtonSize::Sm,
-              "data-testid": "nav-runs-new",
-              onclick: move |_| navigate("/ui/runs/new".to_string()),
-              "New Run"
-            }
-            Button {
-              variant: if matches!(cur_route, AppRoute::HarnessList | AppRoute::HarnessNew | AppRoute::HarnessDetail { .. }) {
-                ButtonVariant::Secondary
-              } else {
-                ButtonVariant::Ghost
-              },
-              size: ButtonSize::Sm,
-              "data-testid": "nav-harness",
-              onclick: move |_| navigate("/ui/harness/sessions".to_string()),
-              "Harness"
-            }
-            Button {
-              variant: if matches!(cur_route, AppRoute::Diagnostics) { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
-              size: ButtonSize::Sm,
-              "data-testid": "nav-diagnostics",
-              onclick: move |_| navigate("/ui/diagnostics".to_string()),
-              "Diagnostics"
+              variant: if is_console_active { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
+              size: ButtonSize::Sm, class: "h-8 px-3 text-xs gap-1.5".to_string(),
+              "data-testid": "nav-console", onclick: move |_| navigate("/ui/console".into()),
+              svg { width: "14", height: "14", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "1.75",
+                circle { cx: "12", cy: "12", r: "9" }
+                path { d: "M12 6v6l4 2" }
+              }
+              "运行记录"
             }
           }
         }
-
         div { class: "flex items-center gap-2",
           Button {
-            variant: ButtonVariant::Outline,
-            size: ButtonSize::Sm,
-            "data-testid": "open-model-config-btn",
-            onclick: move |_| model_drawer_open.set(true),
-            "⚙ 模型配置"
-            if let Some(badge) = ready_provider_badge() {
-              Badge { variant: BadgeVariant::Secondary, class: "ml-1.5".to_string(), "{badge}" }
+            variant: ButtonVariant::Ghost, size: ButtonSize::Sm,
+            "data-testid": "nav-more-btn", onclick: move |_| settings_open.set(true),
+            "设置与工具"
+          }
+        }
+      }
+      Dialog { open: Some(settings_open()), on_open_change: move |v| settings_open.set(v),
+        DialogOverlay {}
+        DialogContent { class: "max-w-md space-y-3".to_string(),
+          DialogTitle { "设置与工具" }
+          DialogDescription { "模型、连接和外观" }
+          div { class: "flex flex-wrap items-center gap-2",
+            Button { variant: ButtonVariant::Outline, "data-testid": "open-model-config-btn",
+              onclick: move |_| { settings_open.set(false); model_drawer_open.set(true); },
+              "模型设置"
+              if let Some(badge) = ready_provider_badge() { span { class: "text-xs text-muted-foreground", "{badge}" } }
+            }
+            Button { variant: ButtonVariant::Outline, "data-testid": "theme-toggle-btn",
+              onclick: move |_| theme.set(match theme() {
+                Theme::Light => Theme::Dark,
+                Theme::Dark => Theme::System,
+                Theme::System | Theme::Preset(_) => Theme::Light,
+              }),
+              "{theme_title}"
             }
           }
-
-          div { class: "inline-flex items-center rounded-md border border-border p-0.5 gap-0.5",
-            Button {
-              variant: if theme() == Theme::Light { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
-              size: ButtonSize::Sm,
-              class: "h-7 px-2 text-xs".to_string(),
-              "data-testid": "theme-light-btn",
-              onclick: move |_| theme.set(Theme::Light),
-              "Light"
-            }
-            Button {
-              variant: if theme() == Theme::Dark { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
-              size: ButtonSize::Sm,
-              class: "h-7 px-2 text-xs".to_string(),
-              "data-testid": "theme-dark-btn",
-              onclick: move |_| theme.set(Theme::Dark),
-              "Dark"
-            }
-            Button {
-              variant: if theme() == Theme::System { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
-              size: ButtonSize::Sm,
-              class: "h-7 px-2 text-xs".to_string(),
-              "data-testid": "theme-system-btn",
-              onclick: move |_| theme.set(Theme::System),
-              "System"
+          label { class: "block text-xs", "连接 · {endpoint}"
+            input { class: "mt-1 w-full border rounded-md p-2", r#type: "password", autocomplete: "off",
+              placeholder: "API Token", value: api_token(), onchange: move |evt| api_token.set(evt.value()) }
+          }
+          Separator {}
+          div { class: "flex flex-wrap gap-1",
+            for (test_id, label, target) in [
+              ("nav-app", "运行模板", "/ui/app"), ("nav-runs-new", "新建运行", "/ui/runs/new"),
+              ("nav-harness", "智能体会话", "/ui/harness/sessions"), ("nav-diagnostics", "系统诊断", "/ui/diagnostics")
+            ] {
+              Button { key: "{test_id}", variant: ButtonVariant::Ghost, size: ButtonSize::Sm,
+                "data-testid": test_id, onclick: move |_| navigate(target.into()), "{label}" }
             }
           }
+          DialogClose { "完成" }
         }
       }
 
@@ -334,6 +361,7 @@ fn App() -> Element {
           },
           AppRoute::Notebooks { notebook_id } => rsx! {
             NotebookWorkspacePage {
+              on_model_settings: move |_| model_drawer_open.set(true),
               initial_notebook_id: notebook_id,
               api_token: api_token(),
               on_token_change: move |v: String| api_token.set(v),

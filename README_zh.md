@@ -11,7 +11,7 @@
 
 **名字由来。** 《列子·汤问》记载能工巧匠**偃师**向周穆王献上能歌善舞的机关人；将其拆解开来，不过是革、木、胶、漆等构件按精密结构拼接而成，重新合拢后又“活动如初”。这是中国古籍中关于自主智能体最早的工程记载，也是本项目的核心理念：**以显式、可拆解、可审计的结构契约（`Flow` 有向无环图、`Tool` 契约、`Skill` 能力包）组装智能体与多模态流水线，让每一次运行都可追踪、可重放、可重组。**
 
-**产品定位（Content Studio Y0–Y10 及 Z–AG 已收官）。** Yanshi 将多模态内容生产收敛为可预测、可测试的五阶段确定性流水线 —— **Sources（素材摄取）→ Planner（内容规划）→ Generators（结构化生成）→ Renderers（确定性渲染）→ Artifacts（交付产物）**，内置 **19 套开箱即用生成器模板**（[`docs/STUDIO_CATALOGUE.md`](docs/STUDIO_CATALOGUE.md)）、24 路由多源研究笔记本工作台（`/v1/notebooks/*` 与 `yanshi notebook` CLI）以及跨平台 **`Yanshi Studio`** Web 与 Tauri v2 桌面端应用。LLM 与多智能体监督器负责规划与博弈打磨*内容本身*（大纲、角色设定锁、多轮辩论、图表源码），由经过严格 Schema 校验的确定性 DAG 模板驱动执行：
+**产品定位（Content Studio Y0–Y10 及 Z–AG 已收官）。** Yanshi 将多模态内容生产收敛为可预测、可测试的五阶段确定性流水线 —— **Sources（素材摄取）→ Planner（内容规划）→ Generators（结构化生成）→ Renderers（确定性渲染）→ Artifacts（交付产物）**，内置 **19 套开箱即用生成器模板**（[`docs/STUDIO_CATALOGUE.md`](docs/STUDIO_CATALOGUE.md)）、24 路由多源研究笔记本工作台（`/v1/notebooks/*` 与 `yanshi notebook` CLI）以及跨平台 **`YanShi`** Web 与 Tauri v2 桌面端应用。LLM 与多智能体监督器负责规划与博弈打磨*内容本身*（大纲、角色设定锁、多轮辩论、图表源码），由经过严格 Schema 校验的确定性 DAG 模板驱动执行：
 
 - **一等公民媒体与交付物契约**：`FlowValue::File` 在节点间类型安全地传递多媒体与文档产物，自动生成 SHA-256 校验清单，支持 CLI `--output-dir` 落盘导出与网关 `/v1/runs/{id}/artifacts` 流式下载。
 - **纯 Rust 原生可编辑幻灯片与出版级排版**：内置纯 Rust OOXML `pptx_writer`，直接输出 PowerPoint / Keynote / WPS 原生可编辑形状、`<a:tbl>` 表格、`<p:cxnSp>` 连接线与演讲者备注（绝非整页截图贴图），同时输出 `16:9` 宽屏 Typst `.pdf` 与离线交互 `.html`。
@@ -24,7 +24,7 @@
 
 ## 🎬 Content Studio 内置生成器模板（19 套开箱即用）
 
-[`examples/generators/`](examples/generators/) 下的全部 19 套工作流均通过 `yanshi workflow validate --strict` 严格校验，可在 CLI、HTTP 网关（`/v1/runs`）、Web Studio（`/ui/notebooks`、`/ui/studio` 与 `/ui/app`）以及 `Yanshi Studio` 桌面端一致运行。也可在 [产品官网 `yanshi.dev`](https://yanshi.dev/#catalogue) 点击任意模板卡片直接在线检视完整 YAML 源码与节点拓扑。
+[`examples/generators/`](examples/generators/) 下的全部 19 套工作流均通过 `yanshi workflow validate --strict` 严格校验，可在 CLI、HTTP 网关（`/v1/runs`）、Web Studio（`/ui/notebooks`、`/ui/studio` 与 `/ui/app`）以及 `YanShi` 桌面端一致运行。也可在 [产品官网 `yanshi.dev`](https://yanshi.dev/#catalogue) 点击任意模板卡片直接在线检视完整 YAML 源码与节点拓扑。
 
 ### 1. 主题演讲 PPT、配音视频与双人播客
 
@@ -106,7 +106,7 @@ yanshi notebook ask <notebook_id> "对比主要强潮河口的峰值潮差" --hi
 yanshi notebook plan <notebook_id> "生成峰值潮差记忆闪卡与自测题库" --execute --output-dir out/study
 yanshi notebook export <notebook_id> --out out/oceanography.json --brief-out out/BRIEFING.md
 
-# 6. 启动 Web Studio (/ui/notebooks、/ui/studio 与 /ui/app) 或一键构建安装 macOS 桌面端 Yanshi Studio.app
+# 6. 启动 Web Studio (/ui/notebooks、/ui/studio 与 /ui/app) 或一键构建安装 macOS 桌面端 YanShi.app
 cargo run -p yanshi-server
 ./scripts/install_desktop.sh --open
 ```
@@ -307,7 +307,7 @@ yanshi trace replay <run_id>
 cargo install --path yanshi-cli
 yanshi doctor
 
-# 一键构建并安装 macOS 桌面应用 `Yanshi Studio.app`（内置本地零 Postgres 引擎）
+# 一键构建并安装 macOS 桌面应用 `YanShi.app`（内置本地零 Postgres 引擎）
 ./scripts/install_desktop.sh --open
 ```
 

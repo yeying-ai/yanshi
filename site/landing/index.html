@@ -91,22 +91,22 @@
               fill-rule="evenodd"
             />
           </svg>
-          <span>Yanshi</span>
+          <span>YanShi</span>
           <span class="brand-hanzi">偃师</span>
         </a>
 
         <nav class="site-nav" aria-label="Primary">
-          <a href="#visual-routing">
-            <span data-i18n-zh>三路视觉路由</span>
-            <span data-i18n-en>Visual Routing</span>
+          <a href="#desktop">
+            <span data-i18n-zh>桌面端</span>
+            <span data-i18n-en>Desktop</span>
           </a>
-          <a href="#paradigms">
-            <span data-i18n-zh>四种执行范式</span>
-            <span data-i18n-en>Paradigms</span>
+          <a href="#developer">
+            <span data-i18n-zh>命令行</span>
+            <span data-i18n-en>CLI</span>
           </a>
           <a href="#catalogue">
-            <span data-i18n-zh>19 套生成器</span>
-            <span data-i18n-en>19 Generators</span>
+            <span data-i18n-zh>工作流模板</span>
+            <span data-i18n-en>Templates</span>
           </a>
           <a href="#architecture">
             <span data-i18n-zh>五层架构</span>
@@ -170,769 +170,139 @@
       <section class="hero">
         <div class="container hero-grid">
           <div>
-            <p class="origin-note">
-              <span class="origin-dot" aria-hidden="true"></span>
-              <span data-i18n-zh>《列子·汤问》偃师造人 · 显式结构组装、可追踪、可断点重放</span>
-              <span data-i18n-en>Named after Liezi’s artificer · Explicit, inspectable, replayable structure</span>
-            </p>
-
             <h1 class="hero-title">
-              <span data-i18n-zh>把原始素材转化为可交付成品的 Rust 多模态内容生产引擎</span>
-              <span data-i18n-en>Turn raw sources into finished deliverables on one Rust runtime</span>
+              <span data-i18n-zh>一份资料，<br>做成多种作品</span>
+              <span data-i18n-en>One source, many formats</span>
             </h1>
-
             <p class="hero-lead">
-              <span data-i18n-zh>
-                输入一个主题、网页链接、GitHub 仓库、学术 PDF 或音视频录音，通过确定性 DAG 工作流与原生智能体循环，直接产出原生可编辑 OOXML <code>.pptx</code>、<code>16:9 .pdf</code>、<code>1080p</code> 配音讲解视频、双人播客 <code>.mp3</code>、实验数据表 <code>.xlsx</code> 与自校验架构图。
-              </span>
-              <span data-i18n-en>
-                Feed an idea, URL, GitHub repository, academic PDF, or recording into deterministic DAG pipelines and agent-native loops. Emit native editable OOXML <code>.pptx</code>, <code>16:9 .pdf</code>, narrated <code>1080p .mp4</code>, normalized <code>.mp3</code>, <code>.xlsx</code> workbooks, and verified vector diagrams.
-              </span>
+              <span data-i18n-zh>把报告、网页和录音放进 YanShi 笔记本。向资料提问，点击引用核对原文，再把同一组资料做成演示文稿、播客或测验。</span>
+              <span data-i18n-en>Bring reports, links and recordings into a YanShi notebook. Ask questions, check the cited passages, then turn the same sources into slides, podcasts or quizzes.</span>
             </p>
-
-            <div class="cli-quickbox">
-              <code id="hero-cli-cmd" data-hl="bash"><span class="cli-prompt">$</span>yanshi workflow run examples/generators/illustrated_slides.yml --input subject "Rust Zero-Copy I/O" --output-dir out/slides</code>
-              <button type="button" class="copy-btn" data-copy-source="hero-cli-cmd">
-                <span data-i18n-zh>复制</span>
-                <span data-i18n-en>Copy</span>
-              </button>
-            </div>
-
             <div class="hero-ctas">
-              <a class="btn-primary" href="docs/">
-                <span data-i18n-zh>阅读在线手册</span>
-                <span data-i18n-en>Read the Manual</span>
+              <a class="btn-primary" href="docs/TRIAL_GUIDE.html#install-yanshi">
+                <span data-i18n-zh>安装 YanShi</span><span data-i18n-en>Install YanShi</span>
               </a>
-              <a class="btn-secondary" href="#catalogue">
-                <span data-i18n-zh>在线预览 19 套 YAML 模板</span>
-                <span data-i18n-en>Inspect 19 YAML Workflows</span>
-              </a>
-              <a class="btn-secondary" href="docs/TRIAL_GUIDE.html">
-                <span data-i18n-zh>5 分钟试用指南</span>
-                <span data-i18n-en>5-Min Trial Guide</span>
+              <a class="btn-secondary" href="#example">
+                <span data-i18n-zh>查看压测示例</span><span data-i18n-en>Explore an example</span>
               </a>
             </div>
-
-            <div class="fact-strip">
-              <div class="fact-cell">
-                <span class="fact-value">25 + UI</span>
-                <span class="fact-label">
-                  <span data-i18n-zh>Rust Crates 与 Studio 桌面端</span>
-                  <span data-i18n-en>Rust Crates + Studio UI</span>
-                </span>
-              </div>
-              <div class="fact-cell">
-                <span class="fact-value">19</span>
-                <span class="fact-label">
-                  <span data-i18n-zh>开箱即用多模态生成器</span>
-                  <span data-i18n-en>Built-in Generators</span>
-                </span>
-              </div>
-              <div class="fact-cell">
-                <span class="fact-value">9 + Mock</span>
-                <span class="fact-label">
-                  <span data-i18n-zh>OpenAI / Claude / Gemini / 国产大模型</span>
-                  <span data-i18n-en>Native LLM Vendors + Mock</span>
-                </span>
-              </div>
-              <div class="fact-cell">
-                <span class="fact-value">&lt; 1ms</span>
-                <span class="fact-label">
-                  <span data-i18n-zh>调度与预算护栏开销</span>
-                  <span data-i18n-en>Scheduler &amp; Guard Overhead</span>
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <!-- Interactive 5-Stage Content Studio Pipeline Workbench with Flowing Conic Beam -->
-          <div class="beam-box" data-tab-group>
-            <div class="workbench-bar">
-              <span class="workbench-title">
-                <span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-                <span>Content Studio · 5-Stage Pipeline</span>
-              </span>
-              <span class="workbench-hint">
-                <span data-i18n-zh>点击阶段检视契约</span>
-                <span data-i18n-en>Select a stage to inspect</span>
-              </span>
-            </div>
-
-            <div class="stage-rail" role="tablist" aria-label="Content Studio Five Stages">
-              <button
-                type="button"
-                role="tab"
-                id="stage-tab-1"
-                data-panel="stage-panel-1"
-                aria-selected="true"
-                tabindex="0"
-                class="stage-node"
-              >
-                <span class="stage-num">01</span>
-                <span class="stage-name">
-                  <span data-i18n-zh>多源采集</span>
-                  <span data-i18n-en>Sources</span>
-                </span>
-              </button>
-
-              <button
-                type="button"
-                role="tab"
-                id="stage-tab-2"
-                data-panel="stage-panel-2"
-                aria-selected="false"
-                tabindex="-1"
-                class="stage-node"
-              >
-                <span class="stage-num">02</span>
-                <span class="stage-name">
-                  <span data-i18n-zh>内容规划</span>
-                  <span data-i18n-en>Planner</span>
-                </span>
-              </button>
-
-              <button
-                type="button"
-                role="tab"
-                id="stage-tab-3"
-                data-panel="stage-panel-3"
-                aria-selected="false"
-                tabindex="-1"
-                class="stage-node"
-              >
-                <span class="stage-num">03</span>
-                <span class="stage-name">
-                  <span data-i18n-zh>并行生成</span>
-                  <span data-i18n-en>Generators</span>
-                </span>
-              </button>
-
-              <button
-                type="button"
-                role="tab"
-                id="stage-tab-4"
-                data-panel="stage-panel-4"
-                aria-selected="false"
-                tabindex="-1"
-                class="stage-node"
-              >
-                <span class="stage-num">04</span>
-                <span class="stage-name">
-                  <span data-i18n-zh>确定渲染</span>
-                  <span data-i18n-en>Renderers</span>
-                </span>
-              </button>
-
-              <button
-                type="button"
-                role="tab"
-                id="stage-tab-5"
-                data-panel="stage-panel-5"
-                aria-selected="false"
-                tabindex="-1"
-                class="stage-node"
-              >
-                <span class="stage-num">05</span>
-                <span class="stage-name">
-                  <span data-i18n-zh>成品交付</span>
-                  <span data-i18n-en>Artifacts</span>
-                </span>
-              </button>
-            </div>
-
-            <div role="tabpanel" id="stage-panel-1" aria-labelledby="stage-tab-1">
-              <div class="stage-inspector">
-                <div class="inspector-head">
-                  <h2 class="inspector-title">
-                    <span data-i18n-zh>01 · 安全受控的多模态信源摄取</span>
-                    <span data-i18n-en>01 · Sandboxed Multimodal Source Ingestion</span>
-                  </h2>
-                  <span class="inspector-contract">SSRF-Pinned + Typed Chunks</span>
-                </div>
-                <p class="inspector-desc">
-                  <span data-i18n-zh>内置节点直接抓取网页、扫描 GitHub 仓库依赖树（不执行不可信代码）、解析 arXiv 源码包与 PDF 表格、对图片与扫描件执行高保真 OCR，或对音视频自动提取字幕与 ASR 转写。</span>
-                  <span data-i18n-en>Ingest web pages with DNS-pinned SSRF protection, snapshot GitHub repos without running untrusted code, parse PDFs/arXiv tarballs, run high-fidelity image/PDF OCR, or extract captions + ASR transcripts.</span>
-                </p>
-                <pre class="inspector-code"><code data-hl="yaml">- id: ingest_repo
-  type: repo_snapshot
-  parameters:
-    source: "{{ source }}"
-    max_files: 180
-- id: ingest_paper
-  type: pdf_extract
-  parameters:
-    source: "{{ pdf_source }}"
-    max_pages: 40</code></pre>
-                <div class="inspector-tags">
-                  <span class="chip">web_search</span>
-                  <span class="chip">repo_snapshot</span>
-                  <span class="chip">pdf_extract + ocr</span>
-                  <span class="chip">arxiv</span>
-                  <span class="chip">video_ingest + asr</span>
-                </div>
-              </div>
-            </div>
-
-            <div role="tabpanel" id="stage-panel-2" aria-labelledby="stage-tab-2" hidden="until-found">
-              <div class="stage-inspector">
-                <div class="inspector-head">
-                  <h2 class="inspector-title">
-                    <span data-i18n-zh>02 · 内容级大纲规划与人机澄清（HITL）</span>
-                    <span data-i18n-en>02 · Content Planning &amp; Interactive HITL</span>
-                  </h2>
-                  <span class="inspector-contract">AgentInterrupt::AskUser</span>
-                </div>
-                <p class="inspector-desc">
-                  <span data-i18n-zh>LLM 只负责内容大纲、视觉分流决策与未知约束提问（<code>ask_user</code>），绝不把控底层执行流；CLI、Web Studio 与桌面端均可原地挂起并恢复。</span>
-                  <span data-i18n-en>The LLM plans structure, visual routing, and clarifying questions via <code>ask_user</code> while deterministic DAG templates govern execution, cost, and retries.</span>
-                </p>
-                <pre class="inspector-code"><code data-hl="yaml">- id: clarify_scope
-  type: agent
-  run_if: "{{ interactive }}"
-  parameters:
-    tools: ["ask_user"]
-    interactive: true
-    max_questions: 3
-    system: "Confirm scale, audience, and constraints before drafting."</code></pre>
-                <div class="inspector-tags">
-                  <span class="chip">ask_user HITL</span>
-                  <span class="chip">Content-Studio Skill</span>
-                  <span class="chip">cost_limit_usd</span>
-                </div>
-              </div>
-            </div>
-
-            <div role="tabpanel" id="stage-panel-3" aria-labelledby="stage-tab-3" hidden="until-found">
-              <div class="stage-inspector">
-                <div class="inspector-head">
-                  <h2 class="inspector-title">
-                    <span data-i18n-zh>03 · Schema 校验并行生成与自修复图表</span>
-                    <span data-i18n-en>03 · Schema-Validated Map Fan-Out &amp; Self-Repair</span>
-                  </h2>
-                  <span class="inspector-contract">map + figure + illustration</span>
-                </div>
-                <p class="inspector-desc">
-                  <span data-i18n-zh>通过依赖就绪调度器并发生成各章节、双人播客台词、6 种艺术风格概念插画与 D2/Typst/TikZ 矢量图；编译器报错自动回传修复。</span>
-                  <span data-i18n-en>Fan out across slides, chapters, voice tracks, art-directed illustrations, and D2/Typst/TikZ diagrams concurrently — feeding compiler diagnostics back automatically.</span>
-                </p>
-                <pre class="inspector-code"><code data-hl="yaml">- id: build_visuals
-  type: map
-  parameters:
-    parallel: true
-    max_concurrent: 4
-    template:
-      - id: art_panel
-        type: illustration
-        run_if: "{{ item.visual_kind == 'illustration' }}"
-      - id: arch_svg
-        type: figure
-        run_if: "{{ item.visual_kind == 'arch_diagram' }}"</code></pre>
-                <div class="inspector-tags">
-                  <span class="chip">JsonSchema Guard</span>
-                  <span class="chip">Chunk Citations</span>
-                  <span class="chip">Compiler Feedback Loop</span>
-                </div>
-              </div>
-            </div>
-
-            <div role="tabpanel" id="stage-panel-4" aria-labelledby="stage-tab-4" hidden="until-found">
-              <div class="stage-inspector">
-                <div class="inspector-head">
-                  <h2 class="inspector-title">
-                    <span data-i18n-zh>04 · 纯 Rust 内置写入器 + OS 沙箱排版合成</span>
-                    <span data-i18n-en>04 · Pure-Rust Writers &amp; OS-Sandboxed Renderers</span>
-                  </h2>
-                  <span class="inspector-contract">Native OOXML + OS Sandbox</span>
-                </div>
-                <p class="inspector-desc">
-                  <span data-i18n-zh>原生 Rust 直接写出可编辑 PowerPoint 形状/表格（<code>.pptx</code>）与数值型 Excel（<code>.xlsx</code>），配合沙箱隔离的 Typst、Pandoc、FFmpeg 合成 <code>16:9 .pdf</code> 与 <code>1080p .mp4</code>。</span>
-                  <span data-i18n-en>Pure-Rust writers emit editable PowerPoint shapes/tables (<code>.pptx</code>) and typed Excel sheets (<code>.xlsx</code>), paired with sandboxed Typst, Pandoc, and FFmpeg muxing.</span>
-                </p>
-                <pre class="inspector-code"><code data-hl="yaml">- id: deck_bundle
-  type: render_slides
-  input_mapping:
-    deck: "{{ nodes.plan_deck.outputs.output }}"
-  parameters:
-    export_pptx: true   # Pure-Rust native editable OOXML
-    export_pdf: true    # 16:9 Typst vector deck</code></pre>
-                <div class="inspector-tags">
-                  <span class="chip">render_slides (.pptx/.pdf)</span>
-                  <span class="chip">render_video (.mp4)</span>
-                  <span class="chip">render_audio (EBU R128 .mp3)</span>
-                  <span class="chip">render_table (.xlsx)</span>
-                </div>
-              </div>
-            </div>
-
-            <div role="tabpanel" id="stage-panel-5" aria-labelledby="stage-tab-5" hidden="until-found">
-              <div class="stage-inspector">
-                <div class="inspector-head">
-                  <h2 class="inspector-title">
-                    <span data-i18n-zh>05 · 零 Base64 膨胀的磁盘产物与断点续跑</span>
-                    <span data-i18n-en>05 · Zero-Base64 File Artifacts &amp; Checkpoints</span>
-                  </h2>
-                  <span class="inspector-contract">FlowValue::File + SHA-256</span>
-                </div>
-                <p class="inspector-desc">
-                  <span data-i18n-zh>所有媒体产物均以一等公民 <code>FlowValue::File</code> 落盘并附带 SHA-256 清单，支持 <code>--checkpoint</code> 从最后一个成功节点秒级恢复，不重复计费。</span>
-                  <span data-i18n-en>Deliverables travel through the graph as typed <code>FlowValue::File</code> handles with SHA-256 manifests — inspect inline in Studio or resume interrupted runs without re-billing.</span>
-                </p>
-                <pre class="inspector-code"><code data-hl="bash"># Resume an interrupted multi-stage video run from last completed node:
-yanshi workflow resume 019a8f2c examples/generators/tech_slides_video.yml \
-  --output-dir out/lecture</code></pre>
-                <div class="inspector-tags">
-                  <span class="chip">--output-dir</span>
-                  <span class="chip">/v1/runs/{id}/artifacts</span>
-                  <span class="chip">workflow resume</span>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- 2. SIGNATURE SHOWCASE: 3-WAY SLIDE VISUAL ROUTER -->
-      <section id="visual-routing" class="section">
-        <div class="container">
-          <div class="section-header">
-            <div class="section-heading-group">
-              <h2 class="section-title">
-                <span data-i18n-zh>三路智能幻灯片视觉路由：拒绝整页贴图与文字堆砌</span>
-                <span data-i18n-en>Three-Way Slide Visual Routing: Beyond Flat AI Image Decks</span>
-              </h2>
-              <p class="section-desc">
-                <span data-i18n-zh>
-                  下方三张实拍产物来自同一套 Yanshi 演示流水线。规划器根据每页语义自动分流至最匹配的视觉引擎，最终合并导出为可二次编辑的原生 OOXML <code>.pptx</code>、<code>16:9 .pdf</code> 与交互式 <code>.html</code>。
-                </span>
-                <span data-i18n-en>
-                  All three slides below were produced in a single Yanshi run. Each slide is routed by intent to the right visual engine and compiled together into native editable OOXML <code>.pptx</code>, <code>16:9 .pdf</code>, and interactive <code>.html</code>.
-                </span>
-              </p>
-            </div>
-            <a class="btn-secondary" href="docs/STUDIO_CATALOGUE.html#slide-visual-routing--art-direction-presets">
-              <span data-i18n-zh>查看视觉路由文档</span>
-              <span data-i18n-en>Visual Routing Spec</span>
+            <a class="manual-link" href="docs/">
+              <span data-i18n-zh>开发文档与命令行指南 ↗</span><span data-i18n-en>Developer docs and CLI guide ↗</span>
             </a>
           </div>
 
-          <div class="router-grid">
-            <article class="route-panel spotlight-card">
-              <figure class="route-figure">
-                <img
-                  src="assets/slide-route-illustration.webp"
-                  alt="Yanshi IllustrationNode 生成的等距 3D 概念插画幻灯片：高并发管道瓶颈突破为零拷贝通道"
-                  data-alt-zh="Yanshi IllustrationNode 生成的等距 3D 概念插画幻灯片：高并发管道瓶颈突破为零拷贝通道"
-                  data-alt-en="Yanshi slide routed to IllustrationNode showing isometric pipeline bottleneck breaking into smooth zero-copy channel"
-                  width="1280"
-                  height="720"
-                  loading="lazy"
-                  decoding="async"
-                />
-              </figure>
-              <div class="route-body">
-                <div class="route-meta">
-                  <span class="route-kind">Route 01 · illustration</span>
-                  <span class="route-engine">IllustrationNode</span>
-                </div>
-                <h3 class="route-title">
-                  <span data-i18n-zh>艺术指导概念插图（6 种风格预设）</span>
-                  <span data-i18n-en>Art-Directed Conceptual Illustration</span>
-                </h3>
-                <p class="route-text">
-                  <span data-i18n-zh>针对封面、痛点隐喻与总结页，自动锁定深浅画布底色并注入反乱码文字护栏，由美术总监提示词精修器生成高辨识度主题视觉。</span>
-                  <span data-i18n-en>Cover, analogy, and takeaway slides run through LLM art-director prompt refinement with canvas palette harmonization and strict anti-garbled-text guardrails.</span>
-                </p>
-                <div class="preset-list">
-                  <span class="chip">editorial_tech</span>
-                  <span class="chip">isometric_3d</span>
-                  <span class="chip">flat_vector</span>
-                  <span class="chip">blueprint_schematic</span>
-                  <span class="chip">scientific_diagram</span>
-                  <span class="chip">cinematic_keynote</span>
-                </div>
+          <article id="example" data-tab-group>
+            <div class="demo-head">
+              <strong><span data-i18n-zh>压测复盘</span><span data-i18n-en>Load test review</span></strong>
+              <span><span data-i18n-zh>示例笔记本</span><span data-i18n-en>Sample notebook</span></span>
+            </div>
+            <div class="demo-tabs" role="tablist" aria-label="Demo">
+              <button role="tab" id="review-slides" data-panel="demo-slides" aria-controls="demo-slides" aria-selected="true">
+                <span data-i18n-zh>演示文稿</span><span data-i18n-en>Slides</span>
+              </button>
+              <button role="tab" id="review-audio" data-panel="demo-audio" aria-controls="demo-audio" aria-selected="false" tabindex="-1">
+                <span data-i18n-zh>会议录音</span><span data-i18n-en>Recording</span>
+              </button>
+              <button role="tab" id="review-source" data-panel="demo-source" aria-controls="demo-source" aria-selected="false" tabindex="-1">
+                <span data-i18n-zh>查看报告</span><span data-i18n-en>Report</span>
+              </button>
+            </div>
+            <div role="tabpanel" id="demo-slides" aria-labelledby="review-slides">
+              <div class="demo-cover">
+                <svg viewBox="0 0 260 260" aria-hidden="true">
+                  <g fill="none" stroke="currentColor" stroke-width="1.4">
+                    <rect x="15" y="15" width="230" height="230" rx="26" transform="rotate(0 130 130)"/>
+                    <rect x="17" y="17" width="226" height="226" rx="26" transform="rotate(3 130 130)"/>
+                    <rect x="19" y="19" width="222" height="222" rx="26" transform="rotate(6 130 130)"/>
+                    <rect x="21" y="21" width="218" height="218" rx="26" transform="rotate(9 130 130)"/>
+                    <rect x="23" y="23" width="214" height="214" rx="26" transform="rotate(12 130 130)"/>
+                    <rect x="25" y="25" width="210" height="210" rx="26" transform="rotate(15 130 130)"/>
+                    <rect x="27" y="27" width="206" height="206" rx="26" transform="rotate(18 130 130)"/>
+                    <rect x="29" y="29" width="202" height="202" rx="26" transform="rotate(21 130 130)"/>
+                    <rect x="31" y="31" width="198" height="198" rx="26" transform="rotate(24 130 130)"/>
+                    <rect x="33" y="33" width="194" height="194" rx="26" transform="rotate(27 130 130)"/>
+                    <rect x="35" y="35" width="190" height="190" rx="26" transform="rotate(30 130 130)"/>
+                    <rect x="37" y="37" width="186" height="186" rx="26" transform="rotate(33 130 130)"/>
+                    <rect x="39" y="39" width="182" height="182" rx="26" transform="rotate(36 130 130)"/>
+                    <rect x="41" y="41" width="178" height="178" rx="26" transform="rotate(39 130 130)"/>
+                    <rect x="43" y="43" width="174" height="174" rx="26" transform="rotate(42 130 130)"/>
+                    <rect x="45" y="45" width="170" height="170" rx="26" transform="rotate(45 130 130)"/>
+                    <rect x="47" y="47" width="166" height="166" rx="26" transform="rotate(48 130 130)"/>
+                    <rect x="49" y="49" width="162" height="162" rx="26" transform="rotate(51 130 130)"/>
+                    <rect x="51" y="51" width="158" height="158" rx="26" transform="rotate(54 130 130)"/>
+                    <rect x="53" y="53" width="154" height="154" rx="26" transform="rotate(57 130 130)"/>
+                    <rect x="55" y="55" width="150" height="150" rx="26" transform="rotate(60 130 130)"/>
+                    <rect x="57" y="57" width="146" height="146" rx="26" transform="rotate(63 130 130)"/>
+                    <rect x="59" y="59" width="142" height="142" rx="26" transform="rotate(66 130 130)"/>
+                    <rect x="61" y="61" width="138" height="138" rx="26" transform="rotate(69 130 130)"/>
+                    <rect x="63" y="63" width="134" height="134" rx="26" transform="rotate(72 130 130)"/>
+                    <rect x="65" y="65" width="130" height="130" rx="26" transform="rotate(75 130 130)"/>
+                    <rect x="67" y="67" width="126" height="126" rx="26" transform="rotate(78 130 130)"/>
+                    <rect x="69" y="69" width="122" height="122" rx="26" transform="rotate(81 130 130)"/>
+                    <rect x="71" y="71" width="118" height="118" rx="26" transform="rotate(84 130 130)"/>
+                    <rect x="73" y="73" width="114" height="114" rx="26" transform="rotate(87 130 130)"/>
+                    <rect x="75" y="75" width="110" height="110" rx="26" transform="rotate(90 130 130)"/>
+                    <rect x="77" y="77" width="106" height="106" rx="26" transform="rotate(93 130 130)"/>
+                    <rect x="79" y="79" width="102" height="102" rx="26" transform="rotate(96 130 130)"/>
+                    <rect x="81" y="81" width="98" height="98" rx="26" transform="rotate(99 130 130)"/>
+                    <rect x="83" y="83" width="94" height="94" rx="26" transform="rotate(102 130 130)"/>
+                    <rect x="85" y="85" width="90" height="90" rx="26" transform="rotate(105 130 130)"/>
+                    <rect x="87" y="87" width="86" height="86" rx="26" transform="rotate(108 130 130)"/>
+                    <rect x="89" y="89" width="82" height="82" rx="26" transform="rotate(111 130 130)"/>
+                    <rect x="91" y="91" width="78" height="78" rx="26" transform="rotate(114 130 130)"/>
+                    <rect x="93" y="93" width="74" height="74" rx="26" transform="rotate(117 130 130)"/>
+                  </g>
+                </svg>
+                <span data-i18n-zh>预发布环境 · 数据库连接池</span>
+                <span data-i18n-en>Staging · Pool at capacity</span>
+                <strong>200</strong>
+                <span data-i18n-zh>个并发任务，连接池触顶</span>
+                <span data-i18n-en>concurrent runs</span>
               </div>
-            </article>
-
-            <article class="route-panel spotlight-card">
-              <figure class="route-figure">
-                <img
-                  src="assets/slide-route-diagram.webp"
-                  alt="Yanshi FigureNode 编译的 D2 内核 SQ/CQ 环形队列架构拓扑幻灯片"
-                  data-alt-zh="Yanshi FigureNode 编译的 D2 内核 SQ/CQ 环形队列架构拓扑幻灯片"
-                  data-alt-en="Yanshi slide routed to FigureNode compiling D2 kernel SQ and CQ ring buffer architecture diagram"
-                  width="1280"
-                  height="720"
-                  loading="lazy"
-                  decoding="async"
-                />
-              </figure>
-              <div class="route-body">
-                <div class="route-meta">
-                  <span class="route-kind">Route 02 · arch_diagram</span>
-                  <span class="route-engine">D2 · Typst · TikZ</span>
-                </div>
-                <h3 class="route-title">
-                  <span data-i18n-zh>自校验拓扑与架构矢量图</span>
-                  <span data-i18n-en>Verified Vector Topology &amp; Schematics</span>
-                </h3>
-                <p class="route-text">
-                  <span data-i18n-zh>系统架构、状态机与数据流页直接编译为精确的 D2、Typst、TikZ 或容器隔离 Python 图表，语法异常自动触发编译器诊断闭环修复。</span>
-                  <span data-i18n-en>System topologies, state machines, and dataflows compile cleanly via D2, Typst, TikZ, or isolated Python — automatically repairing syntax or layout errors before export.</span>
-                </p>
-                <div class="preset-list">
-                  <span class="chip">language: d2</span>
-                  <span class="chip">typst</span>
-                  <span class="chip">tikz / circuitikz</span>
-                  <span class="chip">container python</span>
-                </div>
+              <div class="demo-foot">
+                <span data-i18n-zh>示例数据 · YanShi 渲染</span><span data-i18n-en>Sample data · YanShi renderer</span>
+                <a data-i18n-zh href="assets/review-zh.pptx" download>下载 PPTX ↓</a>
+                <a data-i18n-en href="assets/review-en.pptx" download>Get PPTX ↓</a>
               </div>
-            </article>
-
-            <article class="route-panel spotlight-card">
-              <figure class="route-figure">
-                <img
-                  src="assets/slide-route-structured.webp"
-                  alt="Yanshi 纯 Rust OOXML 写入器生成的原生可编辑 PowerPoint 形状与 Rust io_uring 语法高亮代码幻灯片"
-                  data-alt-zh="Yanshi 纯 Rust OOXML 写入器生成的原生可编辑 PowerPoint 形状与 Rust io_uring 语法高亮代码幻灯片"
-                  data-alt-en="Yanshi slide routed to structured_panel showing syntax-highlighted Rust io_uring code and editable callout cards"
-                  width="1280"
-                  height="720"
-                  loading="lazy"
-                  decoding="async"
-                />
-              </figure>
-              <div class="route-body">
-                <div class="route-meta">
-                  <span class="route-kind">Route 03 · structured_panel</span>
-                  <span class="route-engine">Pure-Rust OOXML</span>
-                </div>
-                <h3 class="route-title">
-                  <span data-i18n-zh>原生可编辑组件、代码窗与对比表</span>
-                  <span data-i18n-en>Native Editable Shapes, Tables &amp; Code</span>
-                </h3>
-                <p class="route-text">
-                  <span data-i18n-zh>代码剖析、基准指标与清单页由纯 Rust 引擎直接生成原生 PowerPoint 形状（<code>&lt;p:sp&gt;</code>）、表格（<code>&lt;a:tbl&gt;</code>）与连线，打开 PowerPoint / Keynote 即可逐字修改。</span>
-                  <span data-i18n-en>Code walkthroughs, benchmarks, and checklists emit real PowerPoint shapes (<code>&lt;p:sp&gt;</code>), <code>&lt;a:tbl&gt;</code> tables, and connectors — 100% editable in PowerPoint or Keynote.</span>
-                </p>
-                <div class="preset-list">
-                  <span class="chip">editable .pptx</span>
-                  <span class="chip">16:9 .pdf</span>
-                  <span class="chip">1080p narrated .mp4</span>
-                </div>
-              </div>
-            </article>
-          </div>
+            </div>
+            <div role="tabpanel" id="demo-audio" aria-labelledby="review-audio" hidden>
+              <h3><span data-i18n-zh>听听团队的站会录音</span><span data-i18n-en>Listen to the team standup</span></h3>
+              <p data-i18n-zh>这段原始音频来自仓库的会议转写示例。把录音导入笔记本，选择语音识别模型，就可以围绕转写内容提问。</p>
+              <p data-i18n-en>This source recording comes from the meeting transcription example. Add it to a notebook with a speech recognition model to ask questions about the transcript.</p>
+              <audio controls preload="none" src="assets/standup_sample.mp3"></audio>
+              <a href="assets/standup_sample.mp3" download><span data-i18n-zh>下载录音</span><span data-i18n-en>Download recording</span> · MP3 ↓</a>
+            </div>
+            <div role="tabpanel" id="demo-source" aria-labelledby="review-source" hidden>
+              <h3><span data-i18n-zh>下一轮测试怎么做？</span><span data-i18n-en>What happens next?</span></h3>
+              <p data-i18n-zh>预发布环境中，200 个并发任务耗尽了数据库连接池。Bob 负责周三前调整配置，Alice 周五前补齐重试面板。复测时保持负载一致，比较连接等待时间。</p>
+              <p data-i18n-en>The staging pool hit its limit at 200 concurrent runs. Bob will tune the pool by Wednesday. Alice will add the retry dashboard by Friday. Compare wait times under the same load.</p>
+              <a data-i18n-zh href="assets/report-zh.txt">查看示例报告 ↗</a>
+              <a data-i18n-en href="assets/report-en.txt">Read sample report ↗</a>
+            </div>
+          </article>
         </div>
       </section>
 
-      <!-- 3. FOUR EXECUTION PARADIGMS TABS -->
-      <section id="paradigms" class="section">
+      <section id="desktop" class="section">
         <div class="container">
-          <div class="section-header">
-            <div class="section-heading-group">
-              <h2 class="section-title">
-                <span data-i18n-zh>同一窄腰内核上的四种执行范式</span>
-                <span data-i18n-en>Four Execution Paradigms Sharing One Narrow-Waist Kernel</span>
-              </h2>
-              <p class="section-desc">
-                <span data-i18n-zh>
-                  从完全静态编排的确定性 DAG，到每步自主决策的智能体循环，再到「一次规划、编译为并行 DAG 执行」的动态工作流，共享同一套工具注册表（<code>ToolRegistry</code>）与安全治理壳（<code>yanshi-harness</code>）。
-                </span>
-                <span data-i18n-en>
-                  Span the full binding-time spectrum — from fixed production DAGs to autonomous agent loops and runtime-compiled flows — sharing one <code>ToolRegistry</code>, checkpoint format, and security harness.
-                </span>
-              </p>
-            </div>
-          </div>
-
-          <div class="tabs-shell" data-tab-group>
-            <div class="tablist" role="tablist" aria-label="Execution Paradigms">
-              <button
-                type="button"
-                role="tab"
-                id="p-tab-dag"
-                data-panel="p-panel-dag"
-                aria-selected="true"
-                tabindex="0"
-              >
-                <span data-i18n-zh>1. 静态确定性 DAG (YAML)</span>
-                <span data-i18n-en>1. Static DAG (YAML)</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                id="p-tab-agent"
-                data-panel="p-panel-agent"
-                aria-selected="false"
-                tabindex="-1"
-              >
-                <span data-i18n-zh>2. 原生智能体与 HITL</span>
-                <span data-i18n-en>2. Native Agent &amp; HITL</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                id="p-tab-dynamic"
-                data-panel="p-panel-dynamic"
-                aria-selected="false"
-                tabindex="-1"
-              >
-                <span data-i18n-zh>3. 动态编译工作流</span>
-                <span data-i18n-en>3. Dynamic Workflow</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                id="p-tab-sdk"
-                data-panel="p-panel-sdk"
-                aria-selected="false"
-                tabindex="-1"
-              >
-                <span data-i18n-zh>4. Rust SDK 与 Harness 治理</span>
-                <span data-i18n-en>4. Rust SDK &amp; Harness</span>
-              </button>
-            </div>
-
-            <!-- Panel 1: Static DAG -->
-            <div role="tabpanel" id="p-panel-dag" aria-labelledby="p-tab-dag">
-              <div class="tabpanel-body">
-                <div class="paradigm-summary">
-                  <h3>
-                    <span data-i18n-zh>声明式并发 DAG：成本可控、严格校验、断点续跑</span>
-                    <span data-i18n-en>Deterministic DAG: Explicit I/O, Cost Caps &amp; Checkpoints</span>
-                  </h3>
-                  <p>
-                    <span data-i18n-zh>适用于可复现的内容生产线、批处理与数据管道。运行前通过 <code>yanshi workflow validate --strict</code> 静态检查表达式与节点契约。</span>
-                    <span data-i18n-en>Built for repeatable Studio pipelines, RAG indexing, and batch automation. Validate expressions and node schemas statically before spending a token.</span>
-                  </p>
-                  <ul class="paradigm-points">
-                    <li>
-                      <span data-i18n-zh>全端默认开启并发就绪调度（<code>concurrent(8)</code>）+ <code>map</code> / <code>while</code> / <code>run_if</code> 控制流</span>
-                      <span data-i18n-en>Default concurrent ready scheduler (<code>concurrent(8)</code>) with <code>map</code>, <code>while</code>, and <code>run_if</code></span>
-                    </li>
-                    <li>
-                      <span data-i18n-zh>内置 76 模型计费表与跨子工作流共享的 <code>CostMeter</code> <code>cost_limit_usd</code> 实时熔断保护</span>
-                      <span data-i18n-en>Built-in 76-model pricing ledger with shared ancestor <code>CostMeter</code> <code>cost_limit_usd</code> enforcement</span>
-                    </li>
-                    <li>
-                      <span data-i18n-zh>支持零数据库 <code>workflow run-batch</code> 本地多工作流并行批处理，或通过 <code>AgentNode</code> 嵌入无锁隔离会话智能体</span>
-                      <span data-i18n-en>Zero-DB <code>workflow run-batch</code> local parallel runner &amp; lock-free isolated <code>AgentNode</code> embedding</span>
-                    </li>
-                  </ul>
-                  <a href="docs/WORKFLOW_SCHEMA.html">
-                    <span data-i18n-zh>查阅 Workflow Schema 手册</span>
-                    <span data-i18n-en>Read Workflow Schema Guide</span>
-                  </a>
-                </div>
-                <div class="code-frame">
-                  <div class="code-frame-bar">
-                    <span class="code-bar-left">
-                      <span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-                      <span class="code-lang-pill">YAML</span>
-                      <span>examples/generators/paper_reader.yml</span>
-                    </span>
-                    <button type="button" class="copy-btn" data-copy-source="code-dag">
-                      <span data-i18n-zh>复制</span>
-                      <span data-i18n-en>Copy</span>
-                    </button>
-                  </div>
-                  <pre><code id="code-dag" data-hl="yaml"># Validate statically, cap spend, and export numeric Excel sheets
-name: paper_reader
-cost_limit_usd: 1.50
-inputs:
-  source:
-    default: "https://arxiv.org/abs/1706.03762"
-nodes:
-  - id: extract
-    type: pdf_extract
-    parameters:
-      max_pages: 40
-
-  - id: bilingual_digest
-    type: llm
-    dependencies: ["extract"]
-    input_mapping:
-      prompt: "{{ nodes.extract.outputs.text }}"
-    parameters:
-      model: "gpt-4o"
-      json_schema:
-        type: array
-
-  - id: export_excel
-    type: render_table
-    dependencies: ["bilingual_digest"]
-    input_mapping:
-      rows: "{{ nodes.bilingual_digest.outputs.output }}"
-    parameters:
-      format: "xlsx"</code></pre>
-                </div>
-              </div>
-            </div>
-
-            <!-- Panel 2: Native Agent -->
-            <div role="tabpanel" id="p-panel-agent" aria-labelledby="p-tab-agent" hidden="until-found">
-              <div class="tabpanel-body">
-                <div class="paradigm-summary">
-                  <h3>
-                    <span data-i18n-zh>原生智能体循环：ReAct、Plan-Execute、多智能体协作</span>
-                    <span data-i18n-en>Agent-Native Loops: ReAct, Plan-Execute &amp; Supervisors</span>
-                  </h3>
-                  <p>
-                    <span data-i18n-zh>结构化记录每一步观察、规划、工具调用、反思与停止原因（<code>AgentStopReason</code>），并将并发安全的确定性 DAG 封装为 <code>WorkflowTool</code> 供智能体跨多核线程真并行调用。</span>
-                    <span data-i18n-en>Every observe, plan, tool call, reflection, and verification step is typed and traceable — and concurrency-safe DAG workflows execute in parallel across Tokio worker threads via <code>WorkflowTool</code>.</span>
-                  </p>
-                  <ul class="paradigm-points">
-                    <li>
-                      <span data-i18n-zh>支持 Handoff、Blackboard、Debate 多智能体编排与 <code>AgentNode</code> / <code>AgentTool</code> 默认独立会话隔离</span>
-                      <span data-i18n-en>Handoff, Blackboard, and Debate supervisors with isolated per-call <code>AgentNode</code> / <code>AgentTool</code> sessions</span>
-                    </li>
-                    <li>
-                      <span data-i18n-zh>原生 MCP 工具接入与 Ed25519 签名校验的 <code>SKILL.md</code> 技能包</span>
-                      <span data-i18n-en>First-class MCP client and Ed25519-verified <code>SKILL.md</code> packages</span>
-                    </li>
-                    <li>
-                      <span data-i18n-zh><code>ask_user</code> 跨 CLI、HTTP SSE 与 Tauri 桌面端一致挂起与恢复</span>
-                      <span data-i18n-en>Unified <code>ask_user</code> interrupt/resume across CLI, HTTP SSE, and Tauri</span>
-                    </li>
-                  </ul>
-                  <a href="docs/AGENT_RUNTIME.html">
-                    <span data-i18n-zh>查阅 Agent Runtime 手册</span>
-                    <span data-i18n-en>Read Agent Runtime Guide</span>
-                  </a>
-                </div>
-                <div class="code-frame">
-                  <div class="code-frame-bar">
-                    <span class="code-bar-left">
-                      <span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-                      <span class="code-lang-pill">CLI</span>
-                      <span>Multi-Deliverable Studio Planner Skill</span>
-                    </span>
-                    <button type="button" class="copy-btn" data-copy-source="code-agent">
-                      <span data-i18n-zh>复制</span>
-                      <span data-i18n-en>Copy</span>
-                    </button>
-                  </div>
-                  <pre><code id="code-agent" data-hl="bash"># Planner agent inspects the source, selects matching DAG generators,
-# invokes WorkflowTools in parallel, and verifies output artifacts:
-yanshi skill run examples/applications/content-studio \
-  --input url="https://arxiv.org/abs/1706.03762" \
-  --input want="report,mindmap,audio_overview" \
-  --output-dir "out/studio-bundle"</code></pre>
-                </div>
-              </div>
-            </div>
-
-            <!-- Panel 3: Dynamic Workflow -->
-            <div role="tabpanel" id="p-panel-dynamic" aria-labelledby="p-tab-dynamic" hidden="until-found">
-              <div class="tabpanel-body">
-                <div class="paradigm-summary">
-                  <h3>
-                    <span data-i18n-zh>动态工作流：兼具智能体灵活性与 DAG 确定性回放</span>
-                    <span data-i18n-en>Dynamic Workflow: Plan Once, Execute as a Parallel Flow</span>
-                  </h3>
-                  <p>
-                    <span data-i18n-zh>由 <code>DynamicWorkflowAgent</code> 在运行期生成拓扑计划，经白名单校验后编译为标准 <code>yanshi_core::Flow</code> 并行执行——只需一次规划开销，后续全程可回放、可设断点。</span>
-                    <span data-i18n-en><code>DynamicWorkflowAgent</code> authors a bounded execution plan at runtime and compiles it via <code>compile_plan_to_flow</code> into an inspectable, parallel <code>Flow</code>.</span>
-                  </p>
-                  <ul class="paradigm-points">
-                    <li>
-                      <span data-i18n-zh>消除长链路 ReAct 每步重复消耗上下文 Token 的膨胀问题</span>
-                      <span data-i18n-en>Eliminates per-step context bloat on multi-branch tasks</span>
-                    </li>
-                    <li>
-                      <span data-i18n-zh>编译前强制验证节点白名单、有向无环拓扑与最大步数上限</span>
-                      <span data-i18n-en>Enforces node allowlists, acyclicity, and step budgets before execution</span>
-                    </li>
-                  </ul>
-                  <a href="docs/ARCHITECTURE.html#four-execution-paradigms--mental-model">
-                    <span data-i18n-zh>查阅四范式架构详解</span>
-                    <span data-i18n-en>Read Four-Paradigm Architecture</span>
-                  </a>
-                </div>
-                <div class="code-frame">
-                  <div class="code-frame-bar">
-                    <span class="code-bar-left">
-                      <span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-                      <span class="code-lang-pill">Rust</span>
-                      <span>yanshi-agents/src/dynamic/</span>
-                    </span>
-                    <button type="button" class="copy-btn" data-copy-source="code-dynamic">
-                      <span data-i18n-zh>复制</span>
-                      <span data-i18n-en>Copy</span>
-                    </button>
-                  </div>
-                  <pre><code id="code-dynamic" data-hl="rust">use yanshi_agents::dynamic::{compile_plan_to_flow, DynamicWorkflowAgent};
-use yanshi_core::FlowExt;
-
-let plan = planner_agent.plan(&amp;goal).await?;
-let flow = compile_plan_to_flow(&amp;plan, &amp;registry)?;
-
-// Executes on the standard concurrent scheduler with full tracing &amp; checkpoints:
-let outputs = flow.run().await?;</code></pre>
-                </div>
-              </div>
-            </div>
-
-            <!-- Panel 4: Rust SDK & Harness -->
-            <div role="tabpanel" id="p-panel-sdk" aria-labelledby="p-tab-sdk" hidden="until-found">
-              <div class="tabpanel-body">
-                <div class="paradigm-summary">
-                  <h3>
-                    <span data-i18n-zh>类型安全 Rust SDK 与生产级沙箱默认闭锁</span>
-                    <span data-i18n-en>Type-Safe Rust SDK &amp; Fail-Closed Production Security</span>
-                  </h3>
-                  <p>
-                    <span data-i18n-zh>既可作为独立网关/CLI 使用，也可按需引入分层 Crate 嵌入自有 Rust 服务。<code>SecurityProfile::Production</code> 默认开启 OS 沙箱并拒绝未签名插件与非回环裸绑。</span>
-                    <span data-i18n-en>Embed only the crates you need. Under <code>SecurityProfile::Production</code>, macOS <code>sandbox-exec</code> / Linux Landlock+seccomp+cgroup v2 and Ed25519 signature checks are enforced fail-closed.</span>
-                  </p>
-                  <ul class="paradigm-points">
-                    <li>
-                      <span data-i18n-zh><code>code_exec</code> 强制运行于零网络隔离容器（<code>ContainerBackend</code>）</span>
-                      <span data-i18n-en><code>code_exec</code> enforces zero-network <code>ContainerBackend</code> isolation</span>
-                    </li>
-                    <li>
-                      <span data-i18n-zh><code>HttpTool</code> 逐请求固定 DNS 解析并归一化 IPv6，封堵 DNS 重绑定 SSRF</span>
-                      <span data-i18n-en>Per-request DNS pinning in <code>HttpTool</code> closes TOCTOU SSRF gaps</span>
-                    </li>
-                  </ul>
-                  <a href="docs/SECURITY_PROFILES.html">
-                    <span data-i18n-zh>查阅安全策略与沙箱文档</span>
-                    <span data-i18n-en>Read Security Profiles Guide</span>
-                  </a>
-                </div>
-                <div class="code-frame">
-                  <div class="code-frame-bar">
-                    <span class="code-bar-left">
-                      <span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-                      <span class="code-lang-pill">Rust</span>
-                      <span>Embedded Flow + SecurityProfile</span>
-                    </span>
-                    <button type="button" class="copy-btn" data-copy-source="code-sdk">
-                      <span data-i18n-zh>复制</span>
-                      <span data-i18n-en>Copy</span>
-                    </button>
-                  </div>
-                  <pre><code id="code-sdk" data-hl="rust">use std::{collections::HashMap, sync::Arc};
-use yanshi_core::{flow::{Flow, GraphNode, NodeType}, FlowExt};
-use yanshi_nodes_ai::nodes::llm::LlmNode;
-use yanshi_tool::SecurityProfile;
-
-// Production fail-closed defaults: OS sandbox &amp; Ed25519 signature verification
-let profile = SecurityProfile::Production;
-let mut flow = Flow::default();
-flow.add_node(GraphNode {
-  id: "summarize".into(),
-  node_type: NodeType::Standard(Arc::new(LlmNode::default())),
-  dependencies: vec![],
-  input_mapping: None,
-  run_if: None,
-  initial_inputs: HashMap::new(),
-});
-let result = flow.run().await?;</code></pre>
-                </div>
-              </div>
-            </div>
-          </div>
+          <h2 class="section-title"><span data-i18n-zh>在桌面上完成一次组会分享</span><span data-i18n-en>Prepare a team briefing in YanShi</span></h2>
+          <ol class="notebook-path">
+            <li>
+              <h3><span data-i18n-zh>添加资料</span><span data-i18n-en>Add sources</span></h3>
+              <p data-i18n-zh>新建笔记本，粘贴示例报告，勾选本次分享要用的资料。查看原文和关键词搜索无需模型。</p>
+              <p data-i18n-en>Create a notebook, paste the report and select your sources. Read and search the original text without a model.</p>
+            </li>
+            <li>
+              <h3><span data-i18n-zh>核对引用</span><span data-i18n-en>Check citations</span></h3>
+              <p data-i18n-zh>选好模型，提问“哪个环节限制了并发量？”。点击回答中的引用，核对测试环境和数据。</p>
+              <p data-i18n-en>Choose a model and ask “What limited concurrency?” Open a citation to verify the environment and figures.</p>
+            </li>
+            <li>
+              <h3><span data-i18n-zh>组合制作</span><span data-i18n-en>Choose your outputs</span></h3>
+              <p data-i18n-zh>输入“准备 10 分钟组会分享”，检查推荐组合。打开工作流调整页数和音频时长，确认后回到笔记本查看成品。</p>
+              <p data-i18n-en>Enter “Prepare a ten-minute briefing.” Review the plan, adjust slide count and audio length on the canvas, then run it and open the results in your notebook.</p>
+            </li>
+          </ol>
         </div>
       </section>
 
@@ -942,8 +312,8 @@ let result = flow.run().await?;</code></pre>
           <div class="section-header">
             <div class="section-heading-group">
               <h2 class="section-title">
-                <span data-i18n-zh>19 套开箱即用 Content Studio 生成器模板</span>
-                <span data-i18n-en>19 Built-in Content Studio Generator Workflows</span>
+                <span data-i18n-zh>19 套工作流模板</span>
+                <span data-i18n-en>19 workflow templates</span>
               </h2>
               <p class="section-desc">
                 <span data-i18n-zh>点击任意模板卡片即可<strong>直接在页内展开完整语法高亮 YAML 源码、DAG 节点拓扑与运行命令</strong>，无需跳出当前页面。</span>
@@ -1431,6 +801,708 @@ let result = flow.run().await?;</code></pre>
         </div>
       </section>
 
+      <!-- 2. SIGNATURE SHOWCASE: 3-WAY SLIDE VISUAL ROUTER -->
+      <section id="visual-routing" class="section">
+        <div class="container">
+          <div class="section-header">
+            <div class="section-heading-group">
+              <h2 class="section-title">
+                <span data-i18n-zh>三路智能幻灯片视觉路由：拒绝整页贴图与文字堆砌</span>
+                <span data-i18n-en>Three-Way Slide Visual Routing: Beyond Flat AI Image Decks</span>
+              </h2>
+              <p class="section-desc">
+                <span data-i18n-zh>
+                  下方三张实拍产物来自同一套 Yanshi 演示流水线。规划器根据每页语义自动分流至最匹配的视觉引擎，最终合并导出为可二次编辑的原生 OOXML <code>.pptx</code>、<code>16:9 .pdf</code> 与交互式 <code>.html</code>。
+                </span>
+                <span data-i18n-en>
+                  All three slides below were produced in a single Yanshi run. Each slide is routed by intent to the right visual engine and compiled together into native editable OOXML <code>.pptx</code>, <code>16:9 .pdf</code>, and interactive <code>.html</code>.
+                </span>
+              </p>
+            </div>
+            <a class="btn-secondary" href="docs/STUDIO_CATALOGUE.html#slide-visual-routing--art-direction-presets">
+              <span data-i18n-zh>查看视觉路由文档</span>
+              <span data-i18n-en>Visual Routing Spec</span>
+            </a>
+          </div>
+
+          <div class="router-grid">
+            <article class="route-panel spotlight-card">
+              <figure class="route-figure">
+                <img
+                  src="assets/slide-route-illustration.webp"
+                  alt="Yanshi IllustrationNode 生成的等距 3D 概念插画幻灯片：高并发管道瓶颈突破为零拷贝通道"
+                  data-alt-zh="Yanshi IllustrationNode 生成的等距 3D 概念插画幻灯片：高并发管道瓶颈突破为零拷贝通道"
+                  data-alt-en="Yanshi slide routed to IllustrationNode showing isometric pipeline bottleneck breaking into smooth zero-copy channel"
+                  width="1280"
+                  height="720"
+                  loading="lazy"
+                  decoding="async"
+                />
+              </figure>
+              <div class="route-body">
+                <div class="route-meta">
+                  <span class="route-kind">Route 01 · illustration</span>
+                  <span class="route-engine">IllustrationNode</span>
+                </div>
+                <h3 class="route-title">
+                  <span data-i18n-zh>艺术指导概念插图（6 种风格预设）</span>
+                  <span data-i18n-en>Art-Directed Conceptual Illustration</span>
+                </h3>
+                <p class="route-text">
+                  <span data-i18n-zh>针对封面、痛点隐喻与总结页，自动锁定深浅画布底色并注入反乱码文字护栏，由美术总监提示词精修器生成高辨识度主题视觉。</span>
+                  <span data-i18n-en>Cover, analogy, and takeaway slides run through LLM art-director prompt refinement with canvas palette harmonization and strict anti-garbled-text guardrails.</span>
+                </p>
+                <div class="preset-list">
+                  <span class="chip">editorial_tech</span>
+                  <span class="chip">isometric_3d</span>
+                  <span class="chip">flat_vector</span>
+                  <span class="chip">blueprint_schematic</span>
+                  <span class="chip">scientific_diagram</span>
+                  <span class="chip">cinematic_keynote</span>
+                </div>
+              </div>
+            </article>
+
+            <article class="route-panel spotlight-card">
+              <figure class="route-figure">
+                <img
+                  src="assets/slide-route-diagram.webp"
+                  alt="Yanshi FigureNode 编译的 D2 内核 SQ/CQ 环形队列架构拓扑幻灯片"
+                  data-alt-zh="Yanshi FigureNode 编译的 D2 内核 SQ/CQ 环形队列架构拓扑幻灯片"
+                  data-alt-en="Yanshi slide routed to FigureNode compiling D2 kernel SQ and CQ ring buffer architecture diagram"
+                  width="1280"
+                  height="720"
+                  loading="lazy"
+                  decoding="async"
+                />
+              </figure>
+              <div class="route-body">
+                <div class="route-meta">
+                  <span class="route-kind">Route 02 · arch_diagram</span>
+                  <span class="route-engine">D2 · Typst · TikZ</span>
+                </div>
+                <h3 class="route-title">
+                  <span data-i18n-zh>自校验拓扑与架构矢量图</span>
+                  <span data-i18n-en>Verified Vector Topology &amp; Schematics</span>
+                </h3>
+                <p class="route-text">
+                  <span data-i18n-zh>系统架构、状态机与数据流页直接编译为精确的 D2、Typst、TikZ 或容器隔离 Python 图表，语法异常自动触发编译器诊断闭环修复。</span>
+                  <span data-i18n-en>System topologies, state machines, and dataflows compile cleanly via D2, Typst, TikZ, or isolated Python — automatically repairing syntax or layout errors before export.</span>
+                </p>
+                <div class="preset-list">
+                  <span class="chip">language: d2</span>
+                  <span class="chip">typst</span>
+                  <span class="chip">tikz / circuitikz</span>
+                  <span class="chip">container python</span>
+                </div>
+              </div>
+            </article>
+
+            <article class="route-panel spotlight-card">
+              <figure class="route-figure">
+                <img
+                  src="assets/slide-route-structured.webp"
+                  alt="Yanshi 纯 Rust OOXML 写入器生成的原生可编辑 PowerPoint 形状与 Rust io_uring 语法高亮代码幻灯片"
+                  data-alt-zh="Yanshi 纯 Rust OOXML 写入器生成的原生可编辑 PowerPoint 形状与 Rust io_uring 语法高亮代码幻灯片"
+                  data-alt-en="Yanshi slide routed to structured_panel showing syntax-highlighted Rust io_uring code and editable callout cards"
+                  width="1280"
+                  height="720"
+                  loading="lazy"
+                  decoding="async"
+                />
+              </figure>
+              <div class="route-body">
+                <div class="route-meta">
+                  <span class="route-kind">Route 03 · structured_panel</span>
+                  <span class="route-engine">Pure-Rust OOXML</span>
+                </div>
+                <h3 class="route-title">
+                  <span data-i18n-zh>原生可编辑组件、代码窗与对比表</span>
+                  <span data-i18n-en>Native Editable Shapes, Tables &amp; Code</span>
+                </h3>
+                <p class="route-text">
+                  <span data-i18n-zh>代码剖析、基准指标与清单页由纯 Rust 引擎直接生成原生 PowerPoint 形状（<code>&lt;p:sp&gt;</code>）、表格（<code>&lt;a:tbl&gt;</code>）与连线，打开 PowerPoint / Keynote 即可逐字修改。</span>
+                  <span data-i18n-en>Code walkthroughs, benchmarks, and checklists emit real PowerPoint shapes (<code>&lt;p:sp&gt;</code>), <code>&lt;a:tbl&gt;</code> tables, and connectors — 100% editable in PowerPoint or Keynote.</span>
+                </p>
+                <div class="preset-list">
+                  <span class="chip">editable .pptx</span>
+                  <span class="chip">16:9 .pdf</span>
+                  <span class="chip">1080p narrated .mp4</span>
+                </div>
+              </div>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. FOUR EXECUTION PARADIGMS TABS -->
+      <section id="paradigms" class="section">
+        <div class="container">
+          <div class="section-header">
+            <div class="section-heading-group">
+              <h2 class="section-title">
+                <span data-i18n-zh>同一窄腰内核上的四种执行范式</span>
+                <span data-i18n-en>Four Execution Paradigms Sharing One Narrow-Waist Kernel</span>
+              </h2>
+              <p class="section-desc">
+                <span data-i18n-zh>
+                  从完全静态编排的确定性 DAG，到每步自主决策的智能体循环，再到「一次规划、编译为并行 DAG 执行」的动态工作流，共享同一套工具注册表（<code>ToolRegistry</code>）与安全治理壳（<code>yanshi-harness</code>）。
+                </span>
+                <span data-i18n-en>
+                  Span the full binding-time spectrum — from fixed production DAGs to autonomous agent loops and runtime-compiled flows — sharing one <code>ToolRegistry</code>, checkpoint format, and security harness.
+                </span>
+              </p>
+            </div>
+          </div>
+
+          <div class="tabs-shell" data-tab-group>
+            <div class="tablist" role="tablist" aria-label="Execution Paradigms">
+              <button
+                type="button"
+                role="tab"
+                id="p-tab-dag"
+                data-panel="p-panel-dag"
+                aria-selected="true"
+                tabindex="0"
+              >
+                <span data-i18n-zh>1. 静态确定性 DAG (YAML)</span>
+                <span data-i18n-en>1. Static DAG (YAML)</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id="p-tab-agent"
+                data-panel="p-panel-agent"
+                aria-selected="false"
+                tabindex="-1"
+              >
+                <span data-i18n-zh>2. 原生智能体与 HITL</span>
+                <span data-i18n-en>2. Native Agent &amp; HITL</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id="p-tab-dynamic"
+                data-panel="p-panel-dynamic"
+                aria-selected="false"
+                tabindex="-1"
+              >
+                <span data-i18n-zh>3. 动态编译工作流</span>
+                <span data-i18n-en>3. Dynamic Workflow</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id="p-tab-sdk"
+                data-panel="p-panel-sdk"
+                aria-selected="false"
+                tabindex="-1"
+              >
+                <span data-i18n-zh>4. Rust SDK 与 Harness 治理</span>
+                <span data-i18n-en>4. Rust SDK &amp; Harness</span>
+              </button>
+            </div>
+
+            <!-- Panel 1: Static DAG -->
+            <div role="tabpanel" id="p-panel-dag" aria-labelledby="p-tab-dag">
+              <div class="tabpanel-body">
+                <div class="paradigm-summary">
+                  <h3>
+                    <span data-i18n-zh>声明式并发 DAG：成本可控、严格校验、断点续跑</span>
+                    <span data-i18n-en>Deterministic DAG: Explicit I/O, Cost Caps &amp; Checkpoints</span>
+                  </h3>
+                  <p>
+                    <span data-i18n-zh>适用于可复现的内容生产线、批处理与数据管道。运行前通过 <code>yanshi workflow validate --strict</code> 静态检查表达式与节点契约。</span>
+                    <span data-i18n-en>Built for repeatable Studio pipelines, RAG indexing, and batch automation. Validate expressions and node schemas statically before spending a token.</span>
+                  </p>
+                  <ul class="paradigm-points">
+                    <li>
+                      <span data-i18n-zh>全端默认开启并发就绪调度（<code>concurrent(8)</code>）+ <code>map</code> / <code>while</code> / <code>run_if</code> 控制流</span>
+                      <span data-i18n-en>Default concurrent ready scheduler (<code>concurrent(8)</code>) with <code>map</code>, <code>while</code>, and <code>run_if</code></span>
+                    </li>
+                    <li>
+                      <span data-i18n-zh>内置 76 模型计费表与跨子工作流共享的 <code>CostMeter</code> <code>cost_limit_usd</code> 实时熔断保护</span>
+                      <span data-i18n-en>Built-in 76-model pricing ledger with shared ancestor <code>CostMeter</code> <code>cost_limit_usd</code> enforcement</span>
+                    </li>
+                    <li>
+                      <span data-i18n-zh>支持零数据库 <code>workflow run-batch</code> 本地多工作流并行批处理，或通过 <code>AgentNode</code> 嵌入无锁隔离会话智能体</span>
+                      <span data-i18n-en>Zero-DB <code>workflow run-batch</code> local parallel runner &amp; lock-free isolated <code>AgentNode</code> embedding</span>
+                    </li>
+                  </ul>
+                  <a href="docs/WORKFLOW_SCHEMA.html">
+                    <span data-i18n-zh>查阅 Workflow Schema 手册</span>
+                    <span data-i18n-en>Read Workflow Schema Guide</span>
+                  </a>
+                </div>
+                <div class="code-frame">
+                  <div class="code-frame-bar">
+                    <span class="code-bar-left">
+                      <span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                      <span class="code-lang-pill">YAML</span>
+                      <span>examples/generators/paper_reader.yml</span>
+                    </span>
+                    <button type="button" class="copy-btn" data-copy-source="code-dag">
+                      <span data-i18n-zh>复制</span>
+                      <span data-i18n-en>Copy</span>
+                    </button>
+                  </div>
+                  <pre><code id="code-dag" data-hl="yaml"># Validate statically, cap spend, and export numeric Excel sheets
+name: paper_reader
+cost_limit_usd: 1.50
+inputs:
+  source:
+    default: "https://arxiv.org/abs/1706.03762"
+nodes:
+  - id: extract
+    type: pdf_extract
+    parameters:
+      max_pages: 40
+
+  - id: bilingual_digest
+    type: llm
+    dependencies: ["extract"]
+    input_mapping:
+      prompt: "{{ nodes.extract.outputs.text }}"
+    parameters:
+      model: "gpt-4o"
+      json_schema:
+        type: array
+
+  - id: export_excel
+    type: render_table
+    dependencies: ["bilingual_digest"]
+    input_mapping:
+      rows: "{{ nodes.bilingual_digest.outputs.output }}"
+    parameters:
+      format: "xlsx"</code></pre>
+                </div>
+              </div>
+            </div>
+
+            <!-- Panel 2: Native Agent -->
+            <div role="tabpanel" id="p-panel-agent" aria-labelledby="p-tab-agent" hidden="until-found">
+              <div class="tabpanel-body">
+                <div class="paradigm-summary">
+                  <h3>
+                    <span data-i18n-zh>原生智能体循环：ReAct、Plan-Execute、多智能体协作</span>
+                    <span data-i18n-en>Agent-Native Loops: ReAct, Plan-Execute &amp; Supervisors</span>
+                  </h3>
+                  <p>
+                    <span data-i18n-zh>结构化记录每一步观察、规划、工具调用、反思与停止原因（<code>AgentStopReason</code>），并将并发安全的确定性 DAG 封装为 <code>WorkflowTool</code> 供智能体跨多核线程真并行调用。</span>
+                    <span data-i18n-en>Every observe, plan, tool call, reflection, and verification step is typed and traceable — and concurrency-safe DAG workflows execute in parallel across Tokio worker threads via <code>WorkflowTool</code>.</span>
+                  </p>
+                  <ul class="paradigm-points">
+                    <li>
+                      <span data-i18n-zh>支持 Handoff、Blackboard、Debate 多智能体编排与 <code>AgentNode</code> / <code>AgentTool</code> 默认独立会话隔离</span>
+                      <span data-i18n-en>Handoff, Blackboard, and Debate supervisors with isolated per-call <code>AgentNode</code> / <code>AgentTool</code> sessions</span>
+                    </li>
+                    <li>
+                      <span data-i18n-zh>原生 MCP 工具接入与 Ed25519 签名校验的 <code>SKILL.md</code> 技能包</span>
+                      <span data-i18n-en>First-class MCP client and Ed25519-verified <code>SKILL.md</code> packages</span>
+                    </li>
+                    <li>
+                      <span data-i18n-zh><code>ask_user</code> 跨 CLI、HTTP SSE 与 Tauri 桌面端一致挂起与恢复</span>
+                      <span data-i18n-en>Unified <code>ask_user</code> interrupt/resume across CLI, HTTP SSE, and Tauri</span>
+                    </li>
+                  </ul>
+                  <a href="docs/AGENT_RUNTIME.html">
+                    <span data-i18n-zh>查阅 Agent Runtime 手册</span>
+                    <span data-i18n-en>Read Agent Runtime Guide</span>
+                  </a>
+                </div>
+                <div class="code-frame">
+                  <div class="code-frame-bar">
+                    <span class="code-bar-left">
+                      <span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                      <span class="code-lang-pill">CLI</span>
+                      <span>Multi-Deliverable Studio Planner Skill</span>
+                    </span>
+                    <button type="button" class="copy-btn" data-copy-source="code-agent">
+                      <span data-i18n-zh>复制</span>
+                      <span data-i18n-en>Copy</span>
+                    </button>
+                  </div>
+                  <pre><code id="code-agent" data-hl="bash"># Planner agent inspects the source, selects matching DAG generators,
+# invokes WorkflowTools in parallel, and verifies output artifacts:
+yanshi skill run examples/applications/content-studio \
+  --input url="https://arxiv.org/abs/1706.03762" \
+  --input want="report,mindmap,audio_overview" \
+  --output-dir "out/studio-bundle"</code></pre>
+                </div>
+              </div>
+            </div>
+
+            <!-- Panel 3: Dynamic Workflow -->
+            <div role="tabpanel" id="p-panel-dynamic" aria-labelledby="p-tab-dynamic" hidden="until-found">
+              <div class="tabpanel-body">
+                <div class="paradigm-summary">
+                  <h3>
+                    <span data-i18n-zh>动态工作流：兼具智能体灵活性与 DAG 确定性回放</span>
+                    <span data-i18n-en>Dynamic Workflow: Plan Once, Execute as a Parallel Flow</span>
+                  </h3>
+                  <p>
+                    <span data-i18n-zh>由 <code>DynamicWorkflowAgent</code> 在运行期生成拓扑计划，经白名单校验后编译为标准 <code>yanshi_core::Flow</code> 并行执行——只需一次规划开销，后续全程可回放、可设断点。</span>
+                    <span data-i18n-en><code>DynamicWorkflowAgent</code> authors a bounded execution plan at runtime and compiles it via <code>compile_plan_to_flow</code> into an inspectable, parallel <code>Flow</code>.</span>
+                  </p>
+                  <ul class="paradigm-points">
+                    <li>
+                      <span data-i18n-zh>消除长链路 ReAct 每步重复消耗上下文 Token 的膨胀问题</span>
+                      <span data-i18n-en>Eliminates per-step context bloat on multi-branch tasks</span>
+                    </li>
+                    <li>
+                      <span data-i18n-zh>编译前强制验证节点白名单、有向无环拓扑与最大步数上限</span>
+                      <span data-i18n-en>Enforces node allowlists, acyclicity, and step budgets before execution</span>
+                    </li>
+                  </ul>
+                  <a href="docs/ARCHITECTURE.html#four-execution-paradigms--mental-model">
+                    <span data-i18n-zh>查阅四范式架构详解</span>
+                    <span data-i18n-en>Read Four-Paradigm Architecture</span>
+                  </a>
+                </div>
+                <div class="code-frame">
+                  <div class="code-frame-bar">
+                    <span class="code-bar-left">
+                      <span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                      <span class="code-lang-pill">Rust</span>
+                      <span>yanshi-agents/src/dynamic/</span>
+                    </span>
+                    <button type="button" class="copy-btn" data-copy-source="code-dynamic">
+                      <span data-i18n-zh>复制</span>
+                      <span data-i18n-en>Copy</span>
+                    </button>
+                  </div>
+                  <pre><code id="code-dynamic" data-hl="rust">use yanshi_agents::dynamic::{compile_plan_to_flow, DynamicWorkflowAgent};
+use yanshi_core::FlowExt;
+
+let plan = planner_agent.plan(&amp;goal).await?;
+let flow = compile_plan_to_flow(&amp;plan, &amp;registry)?;
+
+// Executes on the standard concurrent scheduler with full tracing &amp; checkpoints:
+let outputs = flow.run().await?;</code></pre>
+                </div>
+              </div>
+            </div>
+
+            <!-- Panel 4: Rust SDK & Harness -->
+            <div role="tabpanel" id="p-panel-sdk" aria-labelledby="p-tab-sdk" hidden="until-found">
+              <div class="tabpanel-body">
+                <div class="paradigm-summary">
+                  <h3>
+                    <span data-i18n-zh>类型安全 Rust SDK 与生产级沙箱默认闭锁</span>
+                    <span data-i18n-en>Type-Safe Rust SDK &amp; Fail-Closed Production Security</span>
+                  </h3>
+                  <p>
+                    <span data-i18n-zh>既可作为独立网关/CLI 使用，也可按需引入分层 Crate 嵌入自有 Rust 服务。<code>SecurityProfile::Production</code> 默认开启 OS 沙箱并拒绝未签名插件与非回环裸绑。</span>
+                    <span data-i18n-en>Embed only the crates you need. Under <code>SecurityProfile::Production</code>, macOS <code>sandbox-exec</code> / Linux Landlock+seccomp+cgroup v2 and Ed25519 signature checks are enforced fail-closed.</span>
+                  </p>
+                  <ul class="paradigm-points">
+                    <li>
+                      <span data-i18n-zh><code>code_exec</code> 强制运行于零网络隔离容器（<code>ContainerBackend</code>）</span>
+                      <span data-i18n-en><code>code_exec</code> enforces zero-network <code>ContainerBackend</code> isolation</span>
+                    </li>
+                    <li>
+                      <span data-i18n-zh><code>HttpTool</code> 逐请求固定 DNS 解析并归一化 IPv6，封堵 DNS 重绑定 SSRF</span>
+                      <span data-i18n-en>Per-request DNS pinning in <code>HttpTool</code> closes TOCTOU SSRF gaps</span>
+                    </li>
+                  </ul>
+                  <a href="docs/SECURITY_PROFILES.html">
+                    <span data-i18n-zh>查阅安全策略与沙箱文档</span>
+                    <span data-i18n-en>Read Security Profiles Guide</span>
+                  </a>
+                </div>
+                <div class="code-frame">
+                  <div class="code-frame-bar">
+                    <span class="code-bar-left">
+                      <span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                      <span class="code-lang-pill">Rust</span>
+                      <span>Embedded Flow + SecurityProfile</span>
+                    </span>
+                    <button type="button" class="copy-btn" data-copy-source="code-sdk">
+                      <span data-i18n-zh>复制</span>
+                      <span data-i18n-en>Copy</span>
+                    </button>
+                  </div>
+                  <pre><code id="code-sdk" data-hl="rust">use std::{collections::HashMap, sync::Arc};
+use yanshi_core::{flow::{Flow, GraphNode, NodeType}, FlowExt};
+use yanshi_nodes_ai::nodes::llm::LlmNode;
+use yanshi_tool::SecurityProfile;
+
+// Production fail-closed defaults: OS sandbox &amp; Ed25519 signature verification
+let profile = SecurityProfile::Production;
+let mut flow = Flow::default();
+flow.add_node(GraphNode {
+  id: "summarize".into(),
+  node_type: NodeType::Standard(Arc::new(LlmNode::default())),
+  dependencies: vec![],
+  input_mapping: None,
+  run_if: None,
+  initial_inputs: HashMap::new(),
+});
+let result = flow.run().await?;</code></pre>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="developer" class="section">
+        <div class="container">
+          <h2 class="section-title"><span data-i18n-zh>用命令行运行工作流</span><span data-i18n-en>Run workflows from the CLI</span></h2>
+            <div class="cli-quickbox">
+              <code id="hero-cli-cmd" data-hl="bash"><span class="cli-prompt">$</span>yanshi workflow run examples/generators/illustrated_slides.yml --input subject "Rust Zero-Copy I/O" --output-dir out/slides</code>
+              <button type="button" class="copy-btn" data-copy-source="hero-cli-cmd">
+                <span data-i18n-zh>复制</span>
+                <span data-i18n-en>Copy</span>
+              </button>
+            </div>
+
+          <!-- Interactive 5-Stage Content Studio Pipeline Workbench with Flowing Conic Beam -->
+          <div class="beam-box" data-tab-group>
+            <div class="workbench-bar">
+              <span class="workbench-title">
+                <span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                <span>Content Studio · 5-Stage Pipeline</span>
+              </span>
+              <span class="workbench-hint">
+                <span data-i18n-zh>点击阶段检视契约</span>
+                <span data-i18n-en>Select a stage to inspect</span>
+              </span>
+            </div>
+
+            <div class="stage-rail" role="tablist" aria-label="Content Studio Five Stages">
+              <button
+                type="button"
+                role="tab"
+                id="stage-tab-1"
+                data-panel="stage-panel-1"
+                aria-selected="true"
+                tabindex="0"
+                class="stage-node"
+              >
+                <span class="stage-num">01</span>
+                <span class="stage-name">
+                  <span data-i18n-zh>多源采集</span>
+                  <span data-i18n-en>Sources</span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                id="stage-tab-2"
+                data-panel="stage-panel-2"
+                aria-selected="false"
+                tabindex="-1"
+                class="stage-node"
+              >
+                <span class="stage-num">02</span>
+                <span class="stage-name">
+                  <span data-i18n-zh>内容规划</span>
+                  <span data-i18n-en>Planner</span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                id="stage-tab-3"
+                data-panel="stage-panel-3"
+                aria-selected="false"
+                tabindex="-1"
+                class="stage-node"
+              >
+                <span class="stage-num">03</span>
+                <span class="stage-name">
+                  <span data-i18n-zh>并行生成</span>
+                  <span data-i18n-en>Generators</span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                id="stage-tab-4"
+                data-panel="stage-panel-4"
+                aria-selected="false"
+                tabindex="-1"
+                class="stage-node"
+              >
+                <span class="stage-num">04</span>
+                <span class="stage-name">
+                  <span data-i18n-zh>确定渲染</span>
+                  <span data-i18n-en>Renderers</span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                id="stage-tab-5"
+                data-panel="stage-panel-5"
+                aria-selected="false"
+                tabindex="-1"
+                class="stage-node"
+              >
+                <span class="stage-num">05</span>
+                <span class="stage-name">
+                  <span data-i18n-zh>成品交付</span>
+                  <span data-i18n-en>Artifacts</span>
+                </span>
+              </button>
+            </div>
+
+            <div role="tabpanel" id="stage-panel-1" aria-labelledby="stage-tab-1">
+              <div class="stage-inspector">
+                <div class="inspector-head">
+                  <h2 class="inspector-title">
+                    <span data-i18n-zh>01 · 安全受控的多模态信源摄取</span>
+                    <span data-i18n-en>01 · Sandboxed Multimodal Source Ingestion</span>
+                  </h2>
+                  <span class="inspector-contract">SSRF-Pinned + Typed Chunks</span>
+                </div>
+                <p class="inspector-desc">
+                  <span data-i18n-zh>内置节点直接抓取网页、扫描 GitHub 仓库依赖树（不执行不可信代码）、解析 arXiv 源码包与 PDF 表格、对图片与扫描件执行高保真 OCR，或对音视频自动提取字幕与 ASR 转写。</span>
+                  <span data-i18n-en>Ingest web pages with DNS-pinned SSRF protection, snapshot GitHub repos without running untrusted code, parse PDFs/arXiv tarballs, run high-fidelity image/PDF OCR, or extract captions + ASR transcripts.</span>
+                </p>
+                <pre class="inspector-code"><code data-hl="yaml">- id: ingest_repo
+  type: repo_snapshot
+  parameters:
+    source: "{{ source }}"
+    max_files: 180
+- id: ingest_paper
+  type: pdf_extract
+  parameters:
+    source: "{{ pdf_source }}"
+    max_pages: 40</code></pre>
+                <div class="inspector-tags">
+                  <span class="chip">web_search</span>
+                  <span class="chip">repo_snapshot</span>
+                  <span class="chip">pdf_extract + ocr</span>
+                  <span class="chip">arxiv</span>
+                  <span class="chip">video_ingest + asr</span>
+                </div>
+              </div>
+            </div>
+
+            <div role="tabpanel" id="stage-panel-2" aria-labelledby="stage-tab-2" hidden="until-found">
+              <div class="stage-inspector">
+                <div class="inspector-head">
+                  <h2 class="inspector-title">
+                    <span data-i18n-zh>02 · 内容级大纲规划与人机澄清（HITL）</span>
+                    <span data-i18n-en>02 · Content Planning &amp; Interactive HITL</span>
+                  </h2>
+                  <span class="inspector-contract">AgentInterrupt::AskUser</span>
+                </div>
+                <p class="inspector-desc">
+                  <span data-i18n-zh>LLM 只负责内容大纲、视觉分流决策与未知约束提问（<code>ask_user</code>），绝不把控底层执行流；CLI、Web Studio 与桌面端均可原地挂起并恢复。</span>
+                  <span data-i18n-en>The LLM plans structure, visual routing, and clarifying questions via <code>ask_user</code> while deterministic DAG templates govern execution, cost, and retries.</span>
+                </p>
+                <pre class="inspector-code"><code data-hl="yaml">- id: clarify_scope
+  type: agent
+  run_if: "{{ interactive }}"
+  parameters:
+    tools: ["ask_user"]
+    interactive: true
+    max_questions: 3
+    system: "Confirm scale, audience, and constraints before drafting."</code></pre>
+                <div class="inspector-tags">
+                  <span class="chip">ask_user HITL</span>
+                  <span class="chip">Content-Studio Skill</span>
+                  <span class="chip">cost_limit_usd</span>
+                </div>
+              </div>
+            </div>
+
+            <div role="tabpanel" id="stage-panel-3" aria-labelledby="stage-tab-3" hidden="until-found">
+              <div class="stage-inspector">
+                <div class="inspector-head">
+                  <h2 class="inspector-title">
+                    <span data-i18n-zh>03 · Schema 校验并行生成与自修复图表</span>
+                    <span data-i18n-en>03 · Schema-Validated Map Fan-Out &amp; Self-Repair</span>
+                  </h2>
+                  <span class="inspector-contract">map + figure + illustration</span>
+                </div>
+                <p class="inspector-desc">
+                  <span data-i18n-zh>通过依赖就绪调度器并发生成各章节、双人播客台词、6 种艺术风格概念插画与 D2/Typst/TikZ 矢量图；编译器报错自动回传修复。</span>
+                  <span data-i18n-en>Fan out across slides, chapters, voice tracks, art-directed illustrations, and D2/Typst/TikZ diagrams concurrently — feeding compiler diagnostics back automatically.</span>
+                </p>
+                <pre class="inspector-code"><code data-hl="yaml">- id: build_visuals
+  type: map
+  parameters:
+    parallel: true
+    max_concurrent: 4
+    template:
+      - id: art_panel
+        type: illustration
+        run_if: "{{ item.visual_kind == 'illustration' }}"
+      - id: arch_svg
+        type: figure
+        run_if: "{{ item.visual_kind == 'arch_diagram' }}"</code></pre>
+                <div class="inspector-tags">
+                  <span class="chip">JsonSchema Guard</span>
+                  <span class="chip">Chunk Citations</span>
+                  <span class="chip">Compiler Feedback Loop</span>
+                </div>
+              </div>
+            </div>
+
+            <div role="tabpanel" id="stage-panel-4" aria-labelledby="stage-tab-4" hidden="until-found">
+              <div class="stage-inspector">
+                <div class="inspector-head">
+                  <h2 class="inspector-title">
+                    <span data-i18n-zh>04 · 纯 Rust 内置写入器 + OS 沙箱排版合成</span>
+                    <span data-i18n-en>04 · Pure-Rust Writers &amp; OS-Sandboxed Renderers</span>
+                  </h2>
+                  <span class="inspector-contract">Native OOXML + OS Sandbox</span>
+                </div>
+                <p class="inspector-desc">
+                  <span data-i18n-zh>原生 Rust 直接写出可编辑 PowerPoint 形状/表格（<code>.pptx</code>）与数值型 Excel（<code>.xlsx</code>），配合沙箱隔离的 Typst、Pandoc、FFmpeg 合成 <code>16:9 .pdf</code> 与 <code>1080p .mp4</code>。</span>
+                  <span data-i18n-en>Pure-Rust writers emit editable PowerPoint shapes/tables (<code>.pptx</code>) and typed Excel sheets (<code>.xlsx</code>), paired with sandboxed Typst, Pandoc, and FFmpeg muxing.</span>
+                </p>
+                <pre class="inspector-code"><code data-hl="yaml">- id: deck_bundle
+  type: render_slides
+  input_mapping:
+    deck: "{{ nodes.plan_deck.outputs.output }}"
+  parameters:
+    export_pptx: true   # Pure-Rust native editable OOXML
+    export_pdf: true    # 16:9 Typst vector deck</code></pre>
+                <div class="inspector-tags">
+                  <span class="chip">render_slides (.pptx/.pdf)</span>
+                  <span class="chip">render_video (.mp4)</span>
+                  <span class="chip">render_audio (EBU R128 .mp3)</span>
+                  <span class="chip">render_table (.xlsx)</span>
+                </div>
+              </div>
+            </div>
+
+            <div role="tabpanel" id="stage-panel-5" aria-labelledby="stage-tab-5" hidden="until-found">
+              <div class="stage-inspector">
+                <div class="inspector-head">
+                  <h2 class="inspector-title">
+                    <span data-i18n-zh>05 · 零 Base64 膨胀的磁盘产物与断点续跑</span>
+                    <span data-i18n-en>05 · Zero-Base64 File Artifacts &amp; Checkpoints</span>
+                  </h2>
+                  <span class="inspector-contract">FlowValue::File + SHA-256</span>
+                </div>
+                <p class="inspector-desc">
+                  <span data-i18n-zh>所有媒体产物均以一等公民 <code>FlowValue::File</code> 落盘并附带 SHA-256 清单，支持 <code>--checkpoint</code> 从最后一个成功节点秒级恢复，不重复计费。</span>
+                  <span data-i18n-en>Deliverables travel through the graph as typed <code>FlowValue::File</code> handles with SHA-256 manifests — inspect inline in Studio or resume interrupted runs without re-billing.</span>
+                </p>
+                <pre class="inspector-code"><code data-hl="bash"># Resume an interrupted multi-stage video run from last completed node:
+yanshi workflow resume 019a8f2c examples/generators/tech_slides_video.yml \
+  --output-dir out/lecture</code></pre>
+                <div class="inspector-tags">
+                  <span class="chip">--output-dir</span>
+                  <span class="chip">/v1/runs/{id}/artifacts</span>
+                  <span class="chip">workflow resume</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <!-- 5. FIVE-LAYER NARROW-WAIST ARCHITECTURE + THREE SURFACES -->
       <section id="architecture" class="section">
         <div class="container">
@@ -1559,8 +1631,8 @@ let result = flow.run().await?;</code></pre>
 
             <div class="surface-box spotlight-card">
               <h3>
-                <span data-i18n-zh>Yanshi Studio 原生桌面应用</span>
-                <span data-i18n-en>Yanshi Studio Desktop App</span>
+                <span data-i18n-zh>YanShi 原生桌面应用</span>
+                <span data-i18n-en>YanShi Desktop App</span>
               </h3>
               <p>
                 <span data-i18n-zh>基于 Tauri v2 内嵌本地 Rust 执行引擎，无需安装 PostgreSQL 或外部服务端，支持离线 <code>ask_user</code> 交互与一键安装至 <code>/Applications</code>。</span>

@@ -29,7 +29,6 @@ use chrono::{DateTime, Utc};
 use futures::stream::StreamExt;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
-use tokio_stream::wrappers::{BroadcastStream, errors::BroadcastStreamRecvError};
 use tokio_util::io::ReaderStream;
 use tower_http::cors::CorsLayer;
 use uuid::Uuid;
@@ -167,6 +166,10 @@ struct RunEntry {
 
 type TenantPreferencesMap = BTreeMap<String, BTreeMap<String, serde_json::Value>>;
 
+/// Optional lookup callback for UI assets embedded inside a packaged desktop
+/// executable (e.g. via Tauri's `custom-protocol` asset bundle).
+pub type EmbeddedUiAssetLookup = Arc<dyn Fn(&str) -> Option<Vec<u8>> + Send + Sync>;
+
 #[derive(Clone)]
 pub struct LocalEngineState {
   runs: Arc<Mutex<HashMap<Uuid, RunEntry>>>,
@@ -176,6 +179,7 @@ pub struct LocalEngineState {
   notebooks: crate::local_notebooks::LocalNotebooksState,
   base_dir: PathBuf,
   api_token: Option<Arc<str>>,
+  embedded_ui_assets: Option<EmbeddedUiAssetLookup>,
 }
 
 impl LocalEngineState {
@@ -193,6 +197,7 @@ impl LocalEngineState {
       notebooks,
       base_dir,
       api_token: None,
+      embedded_ui_assets: None,
     }
   }
 
@@ -203,6 +208,15 @@ impl LocalEngineState {
       self.api_token = Some(Arc::from(trimmed));
     }
     self
+  }
+
+  pub fn with_embedded_ui_assets(mut self, lookup: EmbeddedUiAssetLookup) -> Self {
+    self.embedded_ui_assets = Some(lookup);
+    self
+  }
+
+  pub fn embedded_ui_assets(&self) -> Option<&EmbeddedUiAssetLookup> {
+    self.embedded_ui_assets.as_ref()
   }
 
   pub fn api_token(&self) -> Option<&str> {
@@ -577,10 +591,23 @@ pub fn generate_loopback_api_token() -> String {
 pub async fn start_authenticated_loopback_engine_with_state(
   custom_base_dir: Option<PathBuf>,
 ) -> anyhow::Result<(String, String, LocalEngineState)> {
+  start_authenticated_loopback_engine_with_assets(custom_base_dir, None).await
+}
+
+/// Start the embedded loopback engine on `127.0.0.1:0` with bearer-token
+/// authentication and an optional embedded UI asset lookup (used by packaged
+/// `custom-protocol` desktop builds to serve bundled Dioxus assets on `/ui/*`).
+pub async fn start_authenticated_loopback_engine_with_assets(
+  custom_base_dir: Option<PathBuf>,
+  embedded_ui_assets: Option<EmbeddedUiAssetLookup>,
+) -> anyhow::Result<(String, String, LocalEngineState)> {
   let base_dir = custom_base_dir.unwrap_or_else(default_studio_runs_dir);
   tokio::fs::create_dir_all(&base_dir).await?;
   let token = generate_loopback_api_token();
-  let state = LocalEngineState::new(base_dir).with_api_token(token.clone());
+  let mut state = LocalEngineState::new(base_dir).with_api_token(token.clone());
+  if let Some(lookup) = embedded_ui_assets {
+    state = state.with_embedded_ui_assets(lookup);
+  }
   let app = build_local_router(state.clone());
 
   let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
@@ -833,7 +860,7 @@ pub fn build_local_router(state: LocalEngineState) -> Router {
 
 fn build_embedded_ui_router(state: LocalEngineState) -> Router {
   Router::new()
-    .route("/", get(|| async { Redirect::temporary("/ui/studio") }))
+    .route("/", get(redirect_desktop_home))
     .route("/ui", get(serve_ui_index))
     .route("/ui/", get(serve_ui_index))
     .route("/ui/*asset_path", get(serve_ui_asset))
@@ -847,9 +874,9 @@ const DX_UI_STRICT_CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsa
 
 const UI_BUNDLE_MISSING_HTML: &str = r#"<!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><title>Yanshi Studio UI Not Built</title></head>
+<head><meta charset="utf-8"><title>YanShi UI Not Built</title></head>
 <body style="font-family:system-ui,sans-serif;max-width:44rem;margin:3rem auto;padding:0 1.25rem;line-height:1.6">
-  <h1>Yanshi Studio UI bundle not found</h1>
+  <h1>YanShi UI bundle not found</h1>
   <p>The Dioxus 0.7 WASM Web UI has not been built on this host yet.</p>
   <p>Build it once with <code>./yanshi-ui-dx/scripts/build.sh</code> or set <code>YANSHI_UI_DIR</code> to a built <code>yanshi-ui-dx/dist/public</code> directory.</p>
 </body>
@@ -871,7 +898,7 @@ fn has_dx_index(dir: &std::path::Path) -> bool {
   dir.is_dir() && dir.join("index.html").is_file()
 }
 
-fn resolve_dx_ui_dir() -> Option<std::path::PathBuf> {
+fn resolve_explicit_dx_ui_dir() -> Option<std::path::PathBuf> {
   for key in ["YANSHI_UI_DIR", "YANSHI_DX_UI_DIR"] {
     if let Ok(raw) = std::env::var(key) {
       let trimmed = raw.trim();
@@ -882,6 +909,13 @@ fn resolve_dx_ui_dir() -> Option<std::path::PathBuf> {
         }
       }
     }
+  }
+  None
+}
+
+fn resolve_dx_ui_dir() -> Option<std::path::PathBuf> {
+  if let Some(explicit) = resolve_explicit_dx_ui_dir() {
+    return Some(explicit);
   }
   let candidates = [
     std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -952,18 +986,27 @@ fn inject_token_meta_into_dx_html(html: String, token: Option<&str>) -> String {
 }
 
 async fn serve_ui_index(State(state): State<LocalEngineState>) -> Response {
-  match resolve_dx_ui_dir() {
-    Some(base_dir) => serve_dx_ui_from_dir(&base_dir, "", state.api_token()).await,
-    None => ui_bundle_missing_response(),
-  }
+  serve_dx_ui(&state, "").await
 }
 
 async fn serve_ui_asset(
   State(state): State<LocalEngineState>,
   axum::extract::Path(asset_path): axum::extract::Path<String>,
 ) -> Response {
+  serve_dx_ui(&state, &asset_path).await
+}
+
+async fn serve_dx_ui(state: &LocalEngineState, raw_rel: &str) -> Response {
+  if let Some(explicit_dir) = resolve_explicit_dx_ui_dir() {
+    return serve_dx_ui_from_dir(&explicit_dir, raw_rel, state.api_token()).await;
+  }
+  if let Some(lookup) = state.embedded_ui_assets()
+    && let Some(resp) = serve_dx_ui_from_embedded(lookup, raw_rel, state.api_token())
+  {
+    return resp;
+  }
   match resolve_dx_ui_dir() {
-    Some(base_dir) => serve_dx_ui_from_dir(&base_dir, &asset_path, state.api_token()).await,
+    Some(base_dir) => serve_dx_ui_from_dir(&base_dir, raw_rel, state.api_token()).await,
     None => ui_bundle_missing_response(),
   }
 }
@@ -973,6 +1016,20 @@ fn redirect_with_query(path: &str, query: Option<&str>) -> Redirect {
     Some(q) => Redirect::temporary(&format!("{path}?{q}")),
     None => Redirect::temporary(path),
   }
+}
+
+async fn redirect_desktop_home(uri: axum::http::Uri) -> Redirect {
+  let studio_link = uri.query().is_some_and(|query| {
+    url::form_urlencoded::parse(query.as_bytes()).any(|(key, _)| key == "preset" || key == "run")
+  });
+  redirect_with_query(
+    if studio_link {
+      "/ui/studio"
+    } else {
+      "/ui/notebooks"
+    },
+    uri.query(),
+  )
 }
 
 async fn redirect_ui_dx_root(uri: axum::http::Uri) -> Redirect {
@@ -993,6 +1050,63 @@ async fn redirect_ui_dx_subpath(
     format!("/ui/{suffix}")
   };
   redirect_with_query(&target, uri.query()).into_response()
+}
+
+fn build_dx_ui_response(
+  target_path: &std::path::Path,
+  bytes: Vec<u8>,
+  api_token: Option<&str>,
+) -> Response {
+  let content_type = dx_asset_content_type(target_path);
+  let (cache, body_bytes) = if content_type.starts_with("text/html") {
+    let html = String::from_utf8_lossy(&bytes).into_owned();
+    let injected = inject_token_meta_into_dx_html(html, api_token);
+    ("no-store", injected.into_bytes())
+  } else {
+    ("public, max-age=300", bytes)
+  };
+  (
+    StatusCode::OK,
+    [
+      (header::CONTENT_TYPE, content_type),
+      (header::CACHE_CONTROL, cache),
+      (header::CONTENT_SECURITY_POLICY, DX_UI_STRICT_CSP),
+    ],
+    Body::from(body_bytes),
+  )
+    .into_response()
+}
+
+fn serve_dx_ui_from_embedded(
+  lookup: &EmbeddedUiAssetLookup,
+  raw_rel: &str,
+  api_token: Option<&str>,
+) -> Option<Response> {
+  let Some(rel) = sanitize_dx_asset_path(raw_rel) else {
+    return Some((StatusCode::BAD_REQUEST, "invalid asset path").into_response());
+  };
+  let looks_like_file = rel.extension().is_some();
+  if looks_like_file {
+    let key = rel.to_string_lossy().replace('\\', "/");
+    return match lookup(&key) {
+      Some(bytes) => Some(build_dx_ui_response(&rel, bytes, api_token)),
+      None => {
+        // Distinguish a real embedded bundle missing an asset (404) from an
+        // empty embedded directory (fall back to disk / 503).
+        if lookup("index.html").is_some() {
+          Some((StatusCode::NOT_FOUND, "asset not found").into_response())
+        } else {
+          None
+        }
+      }
+    };
+  }
+  let bytes = lookup("index.html")?;
+  Some(build_dx_ui_response(
+    std::path::Path::new("index.html"),
+    bytes,
+    api_token,
+  ))
 }
 
 async fn serve_dx_ui_from_dir(
@@ -1018,24 +1132,7 @@ async fn serve_dx_ui_from_dir(
   let Ok(bytes) = tokio::fs::read(&target).await else {
     return (StatusCode::NOT_FOUND, "asset unreadable").into_response();
   };
-  let content_type = dx_asset_content_type(&target);
-  let (cache, body_bytes) = if content_type.starts_with("text/html") {
-    let html = String::from_utf8_lossy(&bytes).into_owned();
-    let injected = inject_token_meta_into_dx_html(html, api_token);
-    ("no-store", injected.into_bytes())
-  } else {
-    ("public, max-age=300", bytes)
-  };
-  (
-    StatusCode::OK,
-    [
-      (header::CONTENT_TYPE, content_type),
-      (header::CACHE_CONTROL, cache),
-      (header::CONTENT_SECURITY_POLICY, DX_UI_STRICT_CSP),
-    ],
-    Body::from(body_bytes),
-  )
-    .into_response()
+  build_dx_ui_response(&target, bytes, api_token)
 }
 
 async fn health() -> impl IntoResponse {
@@ -2681,30 +2778,27 @@ async fn stream_events(
 
   let backfill_stream = futures::stream::iter(backfill);
 
-  let live_stream = if already_done {
-    futures::future::Either::Left(futures::stream::empty())
-  } else {
-    let clauses_live = clauses;
-    let stream = BroadcastStream::new(rx)
-      .filter_map(move |item| {
-        let out = match item {
-          Ok(ev) if ev.seq > last_backfill_seq => Some(ev),
-          Ok(_) | Err(BroadcastStreamRecvError::Lagged(_)) => None,
-        };
-        futures::future::ready(out)
-      })
-      .scan(false, |terminated, ev| {
-        if *terminated {
-          return futures::future::ready(None);
+  // Drop the receiver as soon as we yield the terminal event. A scan
+  // would need one more broadcast to observe that it should stop.
+  let live_stream = futures::stream::unfold((!already_done).then_some(rx), move |rx| async move {
+    let mut rx = rx?;
+    loop {
+      match rx.recv().await {
+        Ok(ev) => {
+          let done = is_terminal_event_kind(&ev.kind);
+          if ev.seq > last_backfill_seq {
+            return Some((ev, (!done).then_some(rx)));
+          }
+          if done {
+            return None;
+          }
         }
-        if is_terminal_event_kind(&ev.kind) {
-          *terminated = true;
-        }
-        futures::future::ready(Some(ev))
-      })
-      .filter(move |ev| futures::future::ready(matches_local_event(ev, &clauses_live)));
-    futures::future::Either::Right(stream)
-  };
+        Err(broadcast::error::RecvError::Lagged(_)) => continue,
+        Err(broadcast::error::RecvError::Closed) => return None,
+      }
+    }
+  })
+  .filter(move |ev| futures::future::ready(matches_local_event(ev, &clauses)));
 
   let merged = backfill_stream.chain(live_stream).map(|ev| {
     let json = serde_json::to_string(&ev).unwrap_or_else(|_| "{}".to_string());
@@ -4556,7 +4650,7 @@ nodes:
         .headers()
         .get(header::LOCATION)
         .and_then(|v| v.to_str().ok()),
-      Some("/ui/studio")
+      Some("/ui/notebooks")
     );
 
     let dx_redirect = client
@@ -4576,7 +4670,7 @@ nodes:
     let dx_dir = tempfile::tempdir().expect("dx tempdir");
     std::fs::write(
       dx_dir.path().join("index.html"),
-      "<!doctype html><html><head><title>Yanshi Studio</title></head><body><div id=\"main\"></div></body></html>",
+      "<!doctype html><html><head><title>YanShi</title></head><body><div id=\"main\"></div></body></html>",
     )
     .expect("write dx index");
     std::fs::create_dir_all(dx_dir.path().join("assets")).expect("mkdir dx assets");
@@ -4641,7 +4735,7 @@ nodes:
       );
       let html = res.text().await.expect("html text");
       assert!(
-        html.contains("Yanshi Studio"),
+        html.contains("YanShi"),
         "route {path} should serve Dioxus UI HTML"
       );
     }
@@ -4659,6 +4753,150 @@ nodes:
         .and_then(|v| v.to_str().ok()),
       Some("application/wasm")
     );
+  }
+
+  #[tokio::test]
+  async fn live_events_end_on_terminal_frame_without_another_broadcast() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = LocalEngineState::new(tmp.path().to_owned());
+    for (kind, status) in [
+      ("workflow.completed", "succeeded"),
+      ("workflow.failed", "failed"),
+      ("workflow.cancelled", "cancelled"),
+    ] {
+      let id = Uuid::new_v4();
+      state.register_imported_run(ImportedRunRegistration {
+        run_id: id,
+        tenant_id: "default".into(),
+        workflow: "test".into(),
+        run_dir: tmp.path().to_owned(),
+        notebook_id: Uuid::new_v4(),
+        notebook_kind: "quiz".into(),
+        artifacts: vec![],
+      });
+      state.lock_runs().get_mut(&id).unwrap().record.status = "running".into();
+      let subscribe = |after_seq, filter| {
+        stream_events(
+          State(state.clone()),
+          HeaderMap::new(),
+          RoutePath(id),
+          Query(EventsQuery { after_seq, filter }),
+        )
+      };
+      let live = subscribe(None, None).await;
+      let filtered = subscribe(None, Some("kind=node.completed".into())).await;
+      {
+        let mut guard = state.lock_runs();
+        let entry = guard.get_mut(&id).unwrap();
+        for (seq, event_kind) in [(0, "node.completed"), (1, kind)] {
+          let event = LocalStreamedEvent {
+            run_id: id,
+            seq,
+            kind: event_kind.into(),
+            payload: serde_json::json!({}),
+            ts: Utc::now(),
+          };
+          entry.events.push(event.clone());
+          entry.tx.send(event).unwrap();
+        }
+        entry.record.status = status.into();
+      }
+      for (response, nodes, terminals) in [
+        (live, 1, 1),
+        (filtered, 1, 0),
+        (subscribe(Some(0), None).await, 0, 1),
+        (subscribe(Some(1), None).await, 0, 0),
+      ] {
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = tokio::time::timeout(
+          Duration::from_secs(1),
+          axum::body::to_bytes(response.into_body(), 4096),
+        )
+        .await
+        .expect("SSE must end while sender is alive")
+        .unwrap();
+        let body = std::str::from_utf8(&bytes).unwrap();
+        assert_eq!(body.matches("node.completed").count(), nodes);
+        assert_eq!(body.matches(kind).count(), terminals);
+      }
+    }
+  }
+
+  #[tokio::test]
+  async fn embedded_ui_assets_serve_spa_and_wasm_under_strict_csp() {
+    let lookup: EmbeddedUiAssetLookup = Arc::new(|rel: &str| match rel {
+      "index.html" => Some(
+        b"<!doctype html><html><head><title>Embedded Studio</title></head><body></body></html>"
+          .to_vec(),
+      ),
+      "assets/yanshi-ui-dx_bg.wasm" => Some(b"\0asm".to_vec()),
+      _ => None,
+    });
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (base_url, token, _state) =
+      start_authenticated_loopback_engine_with_assets(Some(tmp.path().to_path_buf()), Some(lookup))
+        .await
+        .expect("start loopback with embedded assets");
+
+    let client = reqwest::Client::builder()
+      .no_proxy()
+      .build()
+      .expect("client");
+
+    for path in ["/ui", "/ui/studio", "/ui/notebooks/demo-1"] {
+      let res = client
+        .get(format!("{base_url}{path}"))
+        .send()
+        .await
+        .expect("embedded spa");
+      assert_eq!(res.status(), StatusCode::OK, "path {path}");
+      assert_eq!(
+        res
+          .headers()
+          .get(header::CONTENT_SECURITY_POLICY)
+          .and_then(|v| v.to_str().ok()),
+        Some(DX_UI_STRICT_CSP)
+      );
+      let html = res.text().await.expect("html");
+      assert!(html.contains("Embedded Studio"));
+      assert!(
+        html.contains(&format!(
+          "<meta name=\"yanshi-api-token\" content=\"{token}\">"
+        )),
+        "embedded HTML should inject bearer token meta"
+      );
+    }
+
+    let wasm = client
+      .get(format!("{base_url}/ui/assets/yanshi-ui-dx_bg.wasm"))
+      .send()
+      .await
+      .expect("embedded wasm");
+    assert_eq!(wasm.status(), StatusCode::OK);
+    assert_eq!(
+      wasm
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok()),
+      Some("application/wasm")
+    );
+
+    let missing = client
+      .get(format!("{base_url}/ui/assets/does-not-exist.js"))
+      .send()
+      .await
+      .expect("missing asset");
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+
+    let empty_lookup: EmbeddedUiAssetLookup = Arc::new(|_| None);
+    assert!(
+      serve_dx_ui_from_embedded(&empty_lookup, "studio", None).is_none(),
+      "empty embedded bundle should return None so callers fall back cleanly"
+    );
+    let traversal = serve_dx_ui_from_embedded(&empty_lookup, "../secret.txt", None)
+      .expect("traversal must be rejected");
+    assert_eq!(traversal.status(), StatusCode::BAD_REQUEST);
   }
 
   struct ScopedEnvVar {
@@ -4899,7 +5137,7 @@ nodes:
     let dx_dir = tempfile::tempdir().expect("dx tempdir");
     std::fs::write(
       dx_dir.path().join("index.html"),
-      "<!doctype html><html><head><title>Yanshi Studio</title></head><body><div id=\"main\"></div></body></html>",
+      "<!doctype html><html><head><title>YanShi</title></head><body><div id=\"main\"></div></body></html>",
     )
     .expect("write dx index");
     let _ui_env_guard = ScopedEnvVar::set("YANSHI_UI_DIR", dx_dir.path());

@@ -1,11 +1,11 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Yanshi Studio",
+  "productName": "YanShi",
   "version": "0.1.0",
   "identifier": "io.yanshi.studio",
   "build": {
-    "beforeDevCommand": "../yanshi-ui-dx/scripts/build.sh",
-    "beforeBuildCommand": "../yanshi-ui-dx/scripts/build.sh",
+    "beforeDevCommand": "./yanshi-ui-dx/scripts/build.sh",
+    "beforeBuildCommand": "./yanshi-ui-dx/scripts/build.sh",
     "frontendDist": "../yanshi-ui-dx/dist/public"
   },
   "app": {

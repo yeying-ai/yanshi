@@ -1,5 +1,5 @@
 //! Typed browser API bridge, SSE streaming, localStorage persistence, and
-//! route helpers for Yanshi Studio's Dioxus 0.7 frontend.
+//! route helpers for YanShi's Dioxus 0.7 frontend.
 
 use serde::{Deserialize, Serialize};
 

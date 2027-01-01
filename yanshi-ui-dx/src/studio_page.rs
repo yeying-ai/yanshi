@@ -10,9 +10,9 @@ use dioxus_shadcn::{
   Checkbox, Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxList,
   Dialog, DialogClose, DialogContent, DialogDescription, DialogOverlay, DialogTitle, Input,
   LayoutOrientation, NativeSelect, NativeSelectOption, NativeSelectSize, Progress, ResizableHandle,
-  ResizablePanel, ResizablePanelGroup, ResizablePanelState, Separator, Sheet, SheetClose,
-  SheetContent, SheetDescription, SheetHeader, SheetOverlay, SheetSide, SheetSize, SheetTitle,
-  Textarea, resizable_resize_pair,
+  ResizablePanel, ResizablePanelGroup, ResizablePanelState, Sheet, SheetClose, SheetContent,
+  SheetDescription, SheetHeader, SheetOverlay, SheetSide, SheetSize, SheetTitle, Textarea,
+  resizable_resize_pair,
 };
 
 use crate::api::{
@@ -59,6 +59,116 @@ impl StudioPosture {
       Self::Debug => "debug",
       Self::Release => "release",
     }
+  }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LeftPaneTab {
+  Inputs,
+  Yaml,
+}
+
+fn is_advanced_input_name(name: &str) -> bool {
+  let lower = name.to_ascii_lowercase();
+  matches!(
+    lower.as_str(),
+    "chunks"
+      | "image_model"
+      | "tts_model"
+      | "video_model"
+      | "asr_model"
+      | "voice"
+      | "presenter_voice"
+      | "presenter_portrait_image"
+      | "slide_theme"
+      | "theme"
+      | "aspect_ratio"
+      | "resolution"
+      | "fps"
+      | "max_concurrency"
+      | "output_format"
+      | "language"
+      | "style"
+      | "tone"
+  ) || lower.starts_with("enable_")
+    || lower.starts_with("export_")
+    || lower.starts_with("skip_")
+    || lower.starts_with("use_")
+    || lower.starts_with("include_")
+}
+
+/// Splits workflow inputs into directly visible core inputs and collapsible
+/// advanced/internal inputs so the sidebar stays clean and approachable.
+fn split_inputs_by_tier(
+  specs: &[crate::studio_yaml::InspectedInput],
+) -> (
+  Vec<crate::studio_yaml::InspectedInput>,
+  Vec<crate::studio_yaml::InspectedInput>,
+) {
+  let compact_workflow = specs.len() <= 5;
+  let mut core = Vec::new();
+  let mut advanced = Vec::new();
+
+  for spec in specs {
+    let is_internal_json = !spec.required && spec.kind == InspectedInputKind::Json;
+    let is_adv = if compact_workflow {
+      is_internal_json && spec.name == "chunks"
+    } else {
+      !spec.required && (is_internal_json || is_advanced_input_name(&spec.name))
+    };
+    if is_adv {
+      advanced.push(spec.clone());
+    } else {
+      core.push(spec.clone());
+    }
+  }
+
+  // Never leave the core area completely empty when the workflow has inputs.
+  if core.is_empty() && !advanced.is_empty() {
+    let mut remaining = Vec::new();
+    for spec in advanced {
+      if core.len() < 3 && spec.name != "chunks" {
+        core.push(spec);
+      } else {
+        remaining.push(spec);
+      }
+    }
+    if core.is_empty() && !remaining.is_empty() {
+      core.push(remaining.remove(0));
+    }
+    advanced = remaining;
+  }
+
+  (core, advanced)
+}
+
+/// Produces a human-friendly primary label (preferring concise Chinese
+/// description) plus an optional secondary helper text.
+fn input_display_labels(spec: &crate::studio_yaml::InspectedInput) -> (String, Option<String>) {
+  let Some(raw_desc) = spec
+    .description
+    .as_deref()
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+  else {
+    return (spec.name.clone(), None);
+  };
+
+  // Extract a crisp lead phrase before parenthetical notes or colons.
+  let lead = raw_desc
+    .split(['（', '(', '：', '。'])
+    .next()
+    .map(str::trim)
+    .unwrap_or(raw_desc);
+  if !lead.is_empty() && lead.chars().count() <= 22 {
+    let extra = if lead != raw_desc {
+      Some(raw_desc.to_string())
+    } else {
+      None
+    };
+    (lead.to_string(), extra)
+  } else {
+    (spec.name.clone(), Some(raw_desc.to_string()))
   }
 }
 
@@ -151,16 +261,21 @@ pub fn WorkflowStudioPage(
   let mut save_tpl_open = use_signal(|| false);
   let mut save_tpl_title = use_signal(String::new);
 
-  // Layout state
+  // Layout & progressive disclosure state
   let mut left_size = use_signal(|| 24.0_f64);
-  let mut center_size = use_signal(|| 48.0_f64);
   let mut right_size = use_signal(|| 28.0_f64);
   let mut left_collapsed = use_signal(|| false);
   let mut right_collapsed = use_signal(|| false);
   let mut release_form_collapsed = use_signal(|| false);
-  let mut show_yaml_editor = use_signal(|| true);
+  let mut left_tab = use_signal(|| LeftPaneTab::Inputs);
+  let mut model_section_open = use_signal(|| false);
+  let mut advanced_inputs_open = use_signal(|| false);
+  let mut recent_runs_open = use_signal(|| false);
+  let mut studio_more_open = use_signal(|| false);
 
   // Drawers / Dialogs
+  let mut templates_dialog_open = use_signal(|| false);
+  let mut template_search = use_signal(String::new);
   let mut config_drawer_open = use_signal(|| false);
   let mut inspector_drawer_open = use_signal(|| false);
   let mut yaml_drawer_open = use_signal(|| false);
@@ -510,15 +625,27 @@ pub fn WorkflowStudioPage(
     list
   };
   let cur_cat = preset_category();
-  let visible_presets: Vec<WorkflowPreset> = if cur_cat == "全部" {
-    all_presets.clone()
-  } else {
-    all_presets
-      .iter()
-      .filter(|p| p.category == cur_cat)
-      .cloned()
-      .collect()
-  };
+  let tpl_query = template_search().trim().to_ascii_lowercase();
+  let visible_presets: Vec<WorkflowPreset> = all_presets
+    .iter()
+    .filter(|p| cur_cat == "全部" || p.category == cur_cat)
+    .filter(|p| {
+      tpl_query.is_empty()
+        || p.title.to_ascii_lowercase().contains(&tpl_query)
+        || p.subtitle.to_ascii_lowercase().contains(&tpl_query)
+        || p.id.to_ascii_lowercase().contains(&tpl_query)
+    })
+    .cloned()
+    .collect();
+  let active_workflow_title = all_presets
+    .iter()
+    .find(|p| p.id == selected_preset_id())
+    .map(|p| p.title.clone())
+    .or_else(|| insp_now.name.clone())
+    .unwrap_or_else(|| "未命名工作流".to_string());
+  let (core_inputs, advanced_inputs) = split_inputs_by_tier(&insp_now.inputs);
+  let has_model_or_budget_override =
+    !model_override().trim().is_empty() || !cost_limit_draft().trim().is_empty();
 
   let cur_run_id = run_id();
   let cur_active_run = active_run();
@@ -903,16 +1030,16 @@ pub fn WorkflowStudioPage(
     breakpoints.set(Vec::new());
   };
 
-  // Shared typed inputs renderer
+  // Shared typed inputs renderer (human-friendly Chinese labels first, raw key subtle)
   let render_inputs_form = |specs: &[crate::studio_yaml::InspectedInput],
                             drafts: &HashMap<String, String>| {
     if specs.is_empty() {
       return rsx! {
-        p { class: "text-xs text-muted-foreground", "该工作流未声明外部 inputs 参数，可直接启动运行。" }
+        p { class: "text-xs text-muted-foreground", "该工作流未声明外部参数，可直接运行。" }
       };
     }
     rsx! {
-      div { class: "space-y-2.5",
+      div { class: "space-y-3",
         for spec in specs.iter().cloned() {
           {
             let name = spec.name.clone();
@@ -920,6 +1047,8 @@ pub fn WorkflowStudioPage(
               .get(&name)
               .cloned()
               .unwrap_or_else(|| default_input_string(&spec));
+            let (primary_label, helper_desc) = input_display_labels(&spec);
+            let show_raw_key = primary_label != spec.name;
             let is_long = spec.kind == InspectedInputKind::String
               && (name.contains("source")
                 || name.contains("notes")
@@ -938,7 +1067,9 @@ pub fn WorkflowStudioPage(
               let checked = val == "true";
               let name_chk = name.clone();
               rsx! {
-                div { key: "inp-{name}", class: "flex items-start gap-2 rounded-md border border-border/70 bg-background p-2",
+                div {
+                  key: "inp-{name}",
+                  class: "flex items-start gap-2.5 rounded-lg border border-border/70 bg-background/70 px-2.5 py-2 hover:border-border transition-colors",
                   Checkbox {
                     checked,
                     on_checked_change: move |next| {
@@ -947,10 +1078,15 @@ pub fn WorkflowStudioPage(
                       input_drafts.set(d);
                     },
                   }
-                  div { class: "text-xs leading-tight",
-                    strong { class: "font-mono block", "{spec.name}" }
-                    if let Some(desc) = &spec.description {
-                      span { class: "text-[11px] text-muted-foreground", "{desc}" }
+                  div { class: "min-w-0 flex-1 space-y-0.5 leading-snug",
+                    div { class: "flex items-center justify-between gap-2",
+                      span { class: "text-xs font-medium text-foreground", "{primary_label}" }
+                      if show_raw_key {
+                        span { class: "text-[10px] font-mono text-muted-foreground shrink-0", "{spec.name}" }
+                      }
+                    }
+                    if let Some(desc) = helper_desc {
+                      p { class: "text-[11px] text-muted-foreground", "{desc}" }
                     }
                   }
                 }
@@ -962,20 +1098,31 @@ pub fn WorkflowStudioPage(
               let fid_change = file_input_id.clone();
               let default_str = default_input_string(&spec);
               rsx! {
-                div { key: "inp-{name}", class: "space-y-1",
-                  div { class: "flex items-center justify-between gap-2 text-xs",
-                    span { class: "font-semibold font-mono",
-                      "{spec.name}"
+                div { key: "inp-{name}", class: "space-y-1.5",
+                  div { class: "flex items-baseline justify-between gap-2 text-xs",
+                    span { class: "font-medium text-foreground truncate",
+                      "{primary_label}"
                       if spec.required {
                         span { class: "text-destructive ml-0.5", "*" }
                       }
                     }
-                    div { class: "flex items-center gap-1.5 text-[11px] text-muted-foreground",
+                    div { class: "flex items-center gap-1.5 text-[10px] text-muted-foreground shrink-0",
                       if supports_file {
                         label {
-                          class: "cursor-pointer rounded border border-border bg-muted/40 hover:bg-accent px-1.5 py-0.5 text-[10px] text-foreground",
+                          class: "cursor-pointer inline-flex items-center gap-1 rounded border border-border bg-muted/40 hover:bg-accent px-1.5 py-0.5 text-[10px] text-foreground transition-colors",
                           r#for: "{file_input_id}",
-                          "📎 本地文件"
+                          svg {
+                            width: "11",
+                            height: "11",
+                            view_box: "0 0 24 24",
+                            fill: "none",
+                            stroke: "currentColor",
+                            stroke_width: "1.75",
+                            stroke_linecap: "round",
+                            stroke_linejoin: "round",
+                            path { d: "m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" }
+                          }
+                          "本地文件"
                         }
                         input {
                           id: "{file_input_id}",
@@ -1004,10 +1151,14 @@ pub fn WorkflowStudioPage(
                           },
                         }
                       }
-                      span { "{spec.kind.as_str()}" }
+                      if show_raw_key {
+                        span { class: "font-mono", "{spec.name}" }
+                      } else {
+                        span { class: "font-mono", "{spec.kind.as_str()}" }
+                      }
                     }
                   }
-                  if let Some(desc) = &spec.description {
+                  if let Some(desc) = helper_desc {
                     p { class: "text-[11px] text-muted-foreground leading-snug", "{desc}" }
                   }
                   if is_data_uri {
@@ -1070,88 +1221,454 @@ pub fn WorkflowStudioPage(
   let tok_approval = api_token.clone();
   let tok_question = api_token.clone();
   let tok_recent_click = api_token.clone();
+  let mut do_launch_run_rel = do_launch_run.clone();
+  let mut do_open_resume_plan_rel = do_open_resume_plan.clone();
+  let mut do_cancel_run_rel = do_cancel_run.clone();
+  let mut do_export_zip_rel = do_export_zip.clone();
+  let mut do_open_attach_rel = do_open_attach.clone();
 
   rsx! {
     div {
       class: "h-[calc(100vh-53px)] flex flex-col overflow-hidden bg-background",
       "data-testid": "workflow-studio-page",
 
-      // ── Studio Sub-Header Bar ───────────────────────────────────────
-      div { class: "shrink-0 border-b border-border bg-card px-3 py-2 flex flex-wrap items-center justify-between gap-2",
-        div { class: "flex items-center gap-2 flex-wrap",
-          Badge { variant: BadgeVariant::Secondary, class: "font-mono text-xs".to_string(),
-            "{insp_now.name.as_deref().unwrap_or(\"未命名工作流\")} · {insp_now.nodes.len()} 节点"
-          }
-          Badge { variant: BadgeVariant::Outline, class: "text-[11px]".to_string(),
-            if inspect_source() == "server" { "校验源：Rust 引擎" } else { "校验源：本地解析" }
-          }
-        }
+      // Hidden global file input for local YAML import (triggered from Template Library or More menu)
+      input {
+        id: "studio-import-yaml-file",
+        r#type: "file",
+        class: "hidden",
+        accept: ".yml,.yaml",
+        onchange: move |_| {
+          spawn(async move {
+            if let Ok(Some((fname, bytes))) = read_input_file_bytes("studio-import-yaml-file").await {
+              clear_file_input("studio-import-yaml-file");
+              let txt = String::from_utf8_lossy(&bytes).to_string();
+              selected_preset_id.set("custom".to_string());
+              yaml_draft.set(txt);
+              input_drafts.set(HashMap::new());
+              templates_dialog_open.set(false);
+              studio_more_open.set(false);
+              banner_notice.set(Some(format!("已加载本地工作流文件：{fname}")));
+            }
+          });
+        },
+      }
 
-        // Posture Switcher (Debug / Release)
-        div { class: "inline-flex items-center rounded-md border border-border p-0.5 bg-muted/40 gap-1",
-          Button {
-            variant: if cur_mode == StudioPosture::Debug { ButtonVariant::Primary } else { ButtonVariant::Ghost },
-            size: ButtonSize::Sm,
-            class: "h-7 px-2.5 text-xs".to_string(),
-            "data-testid": "mode-switch-debug",
-            onclick: move |_| {
-              mode.set(StudioPosture::Debug);
-              let rid = run_id.peek().clone();
-              let suffix = if rid.is_empty() { String::new() } else { format!("?run={}", encode_uri_component(&rid)) };
-              on_navigate.call(format!("/ui/studio{suffix}"));
-            },
-            "🔍 调试状态"
+      // ── Unified Single Studio Toolbar ───────────────────────────────
+      div { class: "shrink-0 border-b border-border bg-card px-3 py-1.5 min-h-[44px] flex flex-wrap items-center justify-between gap-2",
+        // Left cluster: sidebar toggle + Workflow Template Switcher + Posture Segmented Control
+        div { class: "flex items-center gap-2 min-w-0 flex-wrap",
+          if cur_mode == StudioPosture::Debug && left_collapsed() {
+            Button {
+              variant: ButtonVariant::Ghost,
+              size: ButtonSize::Sm,
+              class: "h-7 px-2 text-xs gap-1".to_string(),
+              "data-testid": "studio-reopen-left-btn",
+              onclick: move |_| left_collapsed.set(false),
+              svg {
+                width: "14",
+                height: "14",
+                view_box: "0 0 24 24",
+                fill: "none",
+                stroke: "currentColor",
+                stroke_width: "1.75",
+                stroke_linecap: "round",
+                stroke_linejoin: "round",
+                rect { x: "3", y: "3", width: "18", height: "18", rx: "2" }
+                path { d: "M9 3v18" }
+              }
+              "参数栏"
+            }
           }
-          Button {
-            variant: if cur_mode == StudioPosture::Release { ButtonVariant::Primary } else { ButtonVariant::Ghost },
-            size: ButtonSize::Sm,
-            class: "h-7 px-2.5 text-xs".to_string(),
-            "data-testid": "mode-switch-release",
-            onclick: move |_| {
-              mode.set(StudioPosture::Release);
-              let rid = run_id.peek().clone();
-              let suffix = if rid.is_empty() { String::new() } else { format!("?run={}", encode_uri_component(&rid)) };
-              on_navigate.call(format!("/ui/app{suffix}"));
-            },
-            "🚀 发布状态"
-          }
-        }
 
-        div { class: "flex items-center gap-1.5 flex-wrap",
+          // Workflow Template Switcher button (opens Template Library Dialog)
           Button {
             variant: ButtonVariant::Outline,
             size: ButtonSize::Sm,
-            class: "h-7 px-2 text-xs".to_string(),
-            "data-testid": "studio-conn-btn",
-            onclick: move |_| conn_dialog_open.set(true),
-            "租户：{tenant_id()}"
+            class: "h-7 px-2.5 text-xs gap-1.5 max-w-[260px]".to_string(),
+            "data-testid": "studio-open-templates-btn",
+            title: "切换工作流模板或导入 YAML".to_string(),
+            onclick: move |_| templates_dialog_open.set(true),
+            svg {
+              width: "13",
+              height: "13",
+              view_box: "0 0 24 24",
+              fill: "none",
+              stroke: "currentColor",
+              stroke_width: "1.75",
+              stroke_linecap: "round",
+              stroke_linejoin: "round",
+              path { d: "M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z" }
+            }
+            span { class: "font-medium truncate", "{active_workflow_title}" }
+            span { class: "text-[10px] font-mono text-muted-foreground shrink-0", "{insp_now.nodes.len()}节点" }
+            svg {
+              width: "11",
+              height: "11",
+              view_box: "0 0 24 24",
+              fill: "none",
+              stroke: "currentColor",
+              stroke_width: "2",
+              stroke_linecap: "round",
+              stroke_linejoin: "round",
+              path { d: "m6 9 6 6 6-6" }
+            }
           }
-          if !cur_run_id.is_empty() || !recent_runs().is_empty() {
-            {
-              let primary = if !cur_run_id.is_empty() {
-                cur_run_id.clone()
+
+          // Posture Switcher (编排调试 / 应用模式)
+          div { class: "inline-flex items-center rounded-md border border-border p-0.5 bg-muted/40 gap-0.5",
+            Button {
+              variant: if cur_mode == StudioPosture::Debug { ButtonVariant::Primary } else { ButtonVariant::Ghost },
+              size: ButtonSize::Sm,
+              class: "h-6 px-2.5 text-xs".to_string(),
+              "data-testid": "mode-switch-debug",
+              onclick: move |_| {
+                mode.set(StudioPosture::Debug);
+                let rid = run_id.peek().clone();
+                let suffix = if rid.is_empty() { String::new() } else { format!("?run={}", encode_uri_component(&rid)) };
+                on_navigate.call(format!("/ui/studio{suffix}"));
+              },
+              "编排调试"
+            }
+            Button {
+              variant: if cur_mode == StudioPosture::Release { ButtonVariant::Primary } else { ButtonVariant::Ghost },
+              size: ButtonSize::Sm,
+              class: "h-6 px-2.5 text-xs".to_string(),
+              "data-testid": "mode-switch-release",
+              onclick: move |_| {
+                mode.set(StudioPosture::Release);
+                let rid = run_id.peek().clone();
+                let suffix = if rid.is_empty() { String::new() } else { format!("?run={}", encode_uri_component(&rid)) };
+                on_navigate.call(format!("/ui/app{suffix}"));
+              },
+              "应用模式"
+            }
+          }
+        }
+
+        // Center cluster (Debug transport controls — single primary CTA + contextual step controls)
+        if cur_mode == StudioPosture::Debug {
+          div { class: "flex items-center gap-1.5 flex-wrap",
+            Button {
+              variant: ButtonVariant::Primary,
+              size: ButtonSize::Sm,
+              class: "h-7 px-3 text-xs gap-1.5 font-medium".to_string(),
+              "data-testid": "launch-debug-run",
+              disabled: submit_busy() || !insp_now.diagnostics.valid,
+              onclick: move |_| do_launch_run(StudioPosture::Debug),
+              svg {
+                width: "12",
+                height: "12",
+                view_box: "0 0 24 24",
+                fill: "currentColor",
+                polygon { points: "6 3 20 12 6 21 6 3" }
+              }
+              if submit_busy() {
+                "启动中…"
+              } else if step_every_node() {
+                "启动调试"
               } else {
-                recent_runs().first().map(|r| r.id.clone()).unwrap_or_default()
-              };
-              let against = recent_runs()
-                .iter()
-                .find(|r| r.id != primary)
-                .map(|r| r.id.clone());
-              let href = match against {
-                Some(other) => format!(
-                  "/ui/runs/{}/compare?against={}",
-                  encode_uri_component(&primary),
-                  encode_uri_component(&other)
-                ),
-                None => format!("/ui/runs/{}/compare", encode_uri_component(&primary)),
-              };
-              rsx! {
+                "运行工作流"
+              }
+            }
+
+            label { class: "inline-flex items-center gap-1.5 h-7 px-2 rounded-md border border-border/70 bg-muted/30 text-[11px] text-muted-foreground hover:text-foreground cursor-pointer select-none",
+              Checkbox {
+                checked: step_every_node(),
+                on_checked_change: move |next: bool| {
+                  step_every_node.set(next);
+                  let rid = run_id.peek().clone();
+                  if !rid.is_empty() && matches!(*stream_state.peek(), "loading" | "streaming") {
+                    let ten = tenant_id.peek().clone();
+                    let tok = tok_step_toggle.clone();
+                    let bps = breakpoints.peek().clone();
+                    spawn(async move {
+                      let payload = serde_json::json!({
+                        "action": "set_breakpoints",
+                        "breakpoints": bps,
+                        "step_every_node": next,
+                      });
+                      let _ = send_debug_command(&rid, &payload, &ten, &tok).await;
+                    });
+                  }
+                },
+              }
+              span { "每步暂停" }
+            }
+
+            // Contextual debug transport controls (only visible while active or paused)
+            if is_run_active || effective_paused.is_some() {
+              div { class: "inline-flex items-center gap-1 pl-1 border-l border-border/70",
+                Button {
+                  variant: ButtonVariant::Secondary,
+                  size: ButtonSize::Sm,
+                  class: "h-7 px-2 text-xs gap-1".to_string(),
+                  "data-testid": "debug-step-next",
+                  disabled: effective_paused.is_none() || debug_action_busy(),
+                  onclick: move |_| do_debug_action("step", None),
+                  svg {
+                    width: "12",
+                    height: "12",
+                    view_box: "0 0 24 24",
+                    fill: "none",
+                    stroke: "currentColor",
+                    stroke_width: "2",
+                    stroke_linecap: "round",
+                    stroke_linejoin: "round",
+                    polygon { points: "5 4 15 12 5 20 5 4" }
+                    line { x1: "19", y1: "5", x2: "19", y2: "19" }
+                  }
+                  "单步"
+                }
+                Button {
+                  variant: ButtonVariant::Secondary,
+                  size: ButtonSize::Sm,
+                  class: "h-7 px-2 text-xs gap-1".to_string(),
+                  "data-testid": "debug-continue-run",
+                  disabled: effective_paused.is_none() || debug_action_busy(),
+                  onclick: move |_| do_debug_action("continue", None),
+                  svg {
+                    width: "12",
+                    height: "12",
+                    view_box: "0 0 24 24",
+                    fill: "none",
+                    stroke: "currentColor",
+                    stroke_width: "2",
+                    stroke_linecap: "round",
+                    stroke_linejoin: "round",
+                    polygon { points: "13 19 22 12 13 5 13 19" }
+                    polygon { points: "2 19 11 12 2 5 2 19" }
+                  }
+                  "继续"
+                }
                 Button {
                   variant: ButtonVariant::Ghost,
                   size: ButtonSize::Sm,
+                  class: "h-7 px-2 text-xs text-destructive hover:text-destructive".to_string(),
+                  disabled: !is_run_active || debug_action_busy(),
+                  onclick: move |_| do_cancel_run(),
+                  "终止"
+                }
+              }
+            }
+
+            if can_resume_run {
+              Button {
+                variant: ButtonVariant::Secondary,
+                size: ButtonSize::Sm,
+                class: "h-7 px-2 text-xs".to_string(),
+                "data-testid": "open-resume-plan-btn",
+                onclick: move |_| do_open_resume_plan(),
+                "断点续跑"
+              }
+            }
+
+            if !cur_run_id.is_empty() && (!artifacts().is_empty() || !deliverables.is_empty()) {
+              Button {
+                variant: ButtonVariant::Outline,
+                size: ButtonSize::Sm,
+                class: "h-7 px-2 text-xs gap-1".to_string(),
+                "data-testid": "download-artifacts-zip-debug",
+                disabled: zip_export_busy(),
+                onclick: move |_| do_export_zip(),
+                if zip_export_busy() { "打包中…" } else { "导出 .zip" }
+              }
+              if cur_active_run.as_ref().is_some_and(|r| r.status == "succeeded") {
+                Button {
+                  variant: ButtonVariant::Secondary,
+                  size: ButtonSize::Sm,
                   class: "h-7 px-2 text-xs".to_string(),
-                  onclick: move |_| on_navigate.call(href.clone()),
-                  "⇄ 运行对比"
+                  "data-testid": "open-attach-notebook-btn",
+                  onclick: move |_| do_open_attach(),
+                  "存入笔记本"
+                }
+              }
+            }
+          }
+        }
+
+        // Right cluster: Live Status Pill + Reopen Right Pane + More Menu
+        div { class: "flex items-center gap-1.5 shrink-0",
+          if reduced.total_cost_usd > 0.0 || effective_cost_limit_usd.is_some() {
+            span { "data-testid": "studio-live-spend-pill",
+              Badge {
+                variant: if reduced.cost_limit_exceeded.is_some() { BadgeVariant::Destructive } else { BadgeVariant::Outline },
+                class: "font-mono text-[11px] h-6".to_string(),
+                "{format_spend_usd(reduced.total_cost_usd)}"
+                if let Some(lim) = effective_cost_limit_usd {
+                  " / {format_spend_usd(lim)}"
+                }
+              }
+            }
+          }
+
+          if let Some(pause) = &effective_paused {
+            Badge { variant: BadgeVariant::Default, class: "text-[11px] h-6 bg-amber-500 text-white".to_string(),
+              "已暂停 · #{pause.node_id}"
+            }
+          } else if is_run_active {
+            Badge { variant: BadgeVariant::Default, class: "text-[11px] h-6 gap-1.5".to_string(),
+              span { class: "w-1.5 h-1.5 rounded-full bg-white animate-pulse" }
+              "运行中 {completed_count}/{insp_now.nodes.len()}"
+            }
+          } else if let Some(run) = &cur_active_run {
+            Badge { variant: BadgeVariant::Secondary, class: "text-[11px] h-6".to_string(),
+              "{run.status} · {completed_count}/{insp_now.nodes.len()}"
+            }
+          } else {
+            span {
+              class: "inline-flex items-center gap-1.5 rounded-full border border-border/80 bg-muted/30 px-2.5 h-6 text-[11px] text-muted-foreground",
+              title: if inspect_source() == "server" { "已由 Rust 引擎校验拓扑" } else { "本地快速解析拓扑" },
+              span { class: "w-1.5 h-1.5 rounded-full bg-emerald-500" }
+              "就绪 · {insp_now.levels.len()} 层"
+            }
+          }
+
+          if cur_mode == StudioPosture::Debug && right_collapsed() {
+            Button {
+              variant: ButtonVariant::Ghost,
+              size: ButtonSize::Sm,
+              class: "h-7 px-2 text-xs gap-1".to_string(),
+              "data-testid": "studio-reopen-right-btn",
+              onclick: move |_| right_collapsed.set(false),
+              svg {
+                width: "14",
+                height: "14",
+                view_box: "0 0 24 24",
+                fill: "none",
+                stroke: "currentColor",
+                stroke_width: "1.75",
+                stroke_linecap: "round",
+                stroke_linejoin: "round",
+                rect { x: "3", y: "3", width: "18", height: "18", rx: "2" }
+                path { d: "M15 3v18" }
+              }
+              "节点面板"
+            }
+          }
+
+          // Overflow menu (Tenant / Import / Export / Bookmark / Compare)
+          div { class: "relative",
+            Button {
+              variant: if studio_more_open() { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
+              size: ButtonSize::Sm,
+              class: "h-7 w-7 p-0 text-muted-foreground hover:text-foreground".to_string(),
+              "data-testid": "studio-more-menu-btn",
+              title: "更多工作流操作".to_string(),
+              "aria-label": "更多工作流操作".to_string(),
+              onclick: move |_| studio_more_open.set(!studio_more_open()),
+              svg {
+                width: "15",
+                height: "15",
+                view_box: "0 0 24 24",
+                fill: "none",
+                stroke: "currentColor",
+                stroke_width: "2",
+                stroke_linecap: "round",
+                stroke_linejoin: "round",
+                circle { cx: "12", cy: "12", r: "1" }
+                circle { cx: "19", cy: "12", r: "1" }
+                circle { cx: "5", cy: "12", r: "1" }
+              }
+            }
+
+            if studio_more_open() {
+              div {
+                class: "fixed inset-0 z-40",
+                onclick: move |_| studio_more_open.set(false),
+              }
+              div {
+                class: "absolute right-0 top-full mt-1.5 z-50 w-52 rounded-lg border border-border bg-card p-1 shadow-lg space-y-0.5 text-xs",
+                role: "menu",
+                label {
+                  class: "w-full flex items-center justify-between rounded-md hover:bg-accent px-2.5 py-1.5 text-foreground cursor-pointer",
+                  r#for: "studio-import-yaml-file",
+                  span { "打开本地 YAML" }
+                  span { class: "text-[10px] text-muted-foreground", ".yml" }
+                }
+                button {
+                  r#type: "button",
+                  "data-testid": "export-yaml-btn",
+                  class: "w-full flex items-center justify-between rounded-md hover:bg-accent px-2.5 py-1.5 text-foreground cursor-pointer",
+                  onclick: move |_| {
+                    studio_more_open.set(false);
+                    let fname = build_yaml_download_filename(inspected.peek().name.as_deref());
+                    if let Err(err) = trigger_text_download(&yaml_draft.peek(), "text/yaml;charset=utf-8", &fname) {
+                      banner_error.set(Some(err));
+                    }
+                  },
+                  span { "导出当前 YAML" }
+                  span { class: "text-[10px] text-muted-foreground", "下载" }
+                }
+                button {
+                  r#type: "button",
+                  "data-testid": "bookmark-template-btn",
+                  class: "w-full flex items-center justify-between rounded-md hover:bg-accent px-2.5 py-1.5 text-foreground cursor-pointer",
+                  onclick: move |_| {
+                    studio_more_open.set(false);
+                    let cur_name = inspected
+                      .peek()
+                      .name
+                      .clone()
+                      .unwrap_or_else(|| "我的自定义工作流".to_string());
+                    save_tpl_title.set(cur_name);
+                    save_tpl_open.set(true);
+                    templates_dialog_open.set(true);
+                  },
+                  span { "收藏为个人模板" }
+                  span { class: "text-[10px] text-muted-foreground", "模板库" }
+                }
+                div { class: "my-1 h-px bg-border/80" }
+                button {
+                  r#type: "button",
+                  "data-testid": "studio-conn-btn",
+                  class: "w-full flex items-center justify-between rounded-md hover:bg-accent px-2.5 py-1.5 text-foreground cursor-pointer",
+                  onclick: move |_| {
+                    studio_more_open.set(false);
+                    conn_dialog_open.set(true);
+                  },
+                  span { "租户与凭据设置" }
+                  span { class: "text-[10px] font-mono text-muted-foreground", "{tenant_id()}" }
+                }
+                if !cur_run_id.is_empty() || !recent_runs().is_empty() {
+                  {
+                    let primary = if !cur_run_id.is_empty() {
+                      cur_run_id.clone()
+                    } else {
+                      recent_runs().first().map(|r| r.id.clone()).unwrap_or_default()
+                    };
+                    let against = recent_runs()
+                      .iter()
+                      .find(|r| r.id != primary)
+                      .map(|r| r.id.clone());
+                    let href = match against {
+                      Some(other) => format!(
+                        "/ui/runs/{}/compare?against={}",
+                        encode_uri_component(&primary),
+                        encode_uri_component(&other)
+                      ),
+                      None => format!("/ui/runs/{}/compare", encode_uri_component(&primary)),
+                    };
+                    rsx! {
+                      button {
+                        r#type: "button",
+                        class: "w-full flex items-center justify-between rounded-md hover:bg-accent px-2.5 py-1.5 text-foreground cursor-pointer",
+                        onclick: move |_| {
+                          studio_more_open.set(false);
+                          on_navigate.call(href.clone());
+                        },
+                        span { "运行记录对比" }
+                        span { class: "text-[10px] text-muted-foreground", "Diff" }
+                      }
+                    }
+                  }
+                }
+                div { class: "my-1 h-px bg-border/80" }
+                div { class: "px-2.5 py-1 text-[10px] text-muted-foreground flex items-center justify-between",
+                  span { "拓扑校验源" }
+                  span { class: "font-mono",
+                    if inspect_source() == "server" { "Rust 引擎" } else { "本地解析" }
+                  }
                 }
               }
             }
@@ -1487,219 +2004,283 @@ pub fn WorkflowStudioPage(
 
       // ── Posture 1: DEBUG MODE (Three-Pane ResizablePanelGroup) ──────
       if cur_mode == StudioPosture::Debug {
+        {
+          let eff_left = if left_collapsed() { 0.0 } else { left_size() };
+          let eff_right = if right_collapsed() { 0.0 } else { right_size() };
+          let eff_center = (100.0 - eff_left - eff_right).max(28.0);
+          rsx! {
         div { class: "flex-1 min-h-0 p-2",
           ResizablePanelGroup {
             orientation: LayoutOrientation::Horizontal,
             class: "h-full rounded-lg border border-border bg-card overflow-hidden".to_string(),
 
-            // LEFT PANE: Presets + Inputs + YAML Editor + Recent Runs
+            // LEFT PANE: Focused 2-Tab Panel (Inputs | YAML) with Progressive Disclosure
             ResizablePanel {
-              size: if left_collapsed() { 0.0 } else { left_size() },
+              size: eff_left,
               min_size: 16.0,
               max_size: 44.0,
               collapsed: left_collapsed(),
               class: "h-full flex flex-col bg-card overflow-hidden".to_string(),
-              div { class: "shrink-0 flex items-center justify-between px-3 py-2 border-b border-border bg-muted/20",
-                strong { class: "text-xs font-semibold", "工作流与输入配置" }
-                div { class: "flex items-center gap-1",
+              // Clean 2-tab header bar
+              div { class: "shrink-0 flex items-center justify-between gap-2 px-2.5 py-2 border-b border-border bg-muted/20",
+                div { class: "inline-flex items-center rounded-md border border-border/80 bg-muted/40 p-0.5 gap-0.5",
+                  Button {
+                    variant: if left_tab() == LeftPaneTab::Inputs { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
+                    size: ButtonSize::Sm,
+                    class: "h-6 px-2.5 text-xs".to_string(),
+                    "data-testid": "studio-left-tab-inputs",
+                    onclick: move |_| left_tab.set(LeftPaneTab::Inputs),
+                    "输入参数"
+                    if !insp_now.inputs.is_empty() {
+                      span { class: "ml-1 text-[10px] font-mono text-muted-foreground", "{insp_now.inputs.len()}" }
+                    }
+                  }
+                  Button {
+                    variant: if left_tab() == LeftPaneTab::Yaml { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
+                    size: ButtonSize::Sm,
+                    class: "h-6 px-2.5 text-xs".to_string(),
+                    "data-testid": "studio-left-tab-yaml",
+                    onclick: move |_| left_tab.set(LeftPaneTab::Yaml),
+                    "YAML 源码"
+                  }
+                }
+                div { class: "flex items-center gap-0.5 shrink-0",
                   Button {
                     variant: ButtonVariant::Ghost,
                     size: ButtonSize::Sm,
-                    class: "h-6 px-2 text-xs".to_string(),
+                    class: "h-6 w-6 p-0 text-muted-foreground hover:text-foreground".to_string(),
                     "data-testid": "studio-expand-config-drawer",
-                    onclick: move |_| config_drawer_open.set(true),
-                    "⤢ 放大"
+                    title: "在宽抽屉中查看".to_string(),
+                    onclick: move |_| {
+                      if left_tab() == LeftPaneTab::Yaml {
+                        yaml_drawer_open.set(true);
+                      } else {
+                        config_drawer_open.set(true);
+                      }
+                    },
+                    svg {
+                      width: "13",
+                      height: "13",
+                      view_box: "0 0 24 24",
+                      fill: "none",
+                      stroke: "currentColor",
+                      stroke_width: "1.75",
+                      stroke_linecap: "round",
+                      stroke_linejoin: "round",
+                      path { d: "M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" }
+                    }
                   }
                   Button {
                     variant: ButtonVariant::Ghost,
                     size: ButtonSize::Sm,
-                    class: "h-6 px-2 text-xs".to_string(),
+                    class: "h-6 w-6 p-0 text-muted-foreground hover:text-foreground".to_string(),
                     "data-testid": "studio-collapse-left-btn",
+                    title: "收起左侧栏".to_string(),
                     onclick: move |_| left_collapsed.set(true),
-                    "收起"
+                    svg {
+                      width: "13",
+                      height: "13",
+                      view_box: "0 0 24 24",
+                      fill: "none",
+                      stroke: "currentColor",
+                      stroke_width: "1.75",
+                      stroke_linecap: "round",
+                      stroke_linejoin: "round",
+                      path { d: "m15 18-6-6 6-6" }
+                    }
                   }
                 }
               }
 
-              div { class: "flex-1 overflow-y-auto p-3 space-y-4",
-                // Preset Library Section
-                div { class: "space-y-2",
-                  div { class: "flex items-center justify-between gap-1 flex-wrap",
-                    span { class: "text-xs font-semibold", "模板库 ({all_presets.len()})" }
-                    div { class: "flex items-center gap-1",
-                      label {
-                        class: "cursor-pointer inline-flex items-center h-6 px-1.5 rounded border border-border bg-background hover:bg-accent text-[11px]",
-                        r#for: "studio-import-yaml-file",
-                        "📂 打开"
-                      }
-                      input {
-                        id: "studio-import-yaml-file",
-                        r#type: "file",
-                        class: "hidden",
-                        accept: ".yml,.yaml",
-                        onchange: move |_| {
-                          spawn(async move {
-                            if let Ok(Some((fname, bytes))) = read_input_file_bytes("studio-import-yaml-file").await {
-                              clear_file_input("studio-import-yaml-file");
-                              let txt = String::from_utf8_lossy(&bytes).to_string();
-                              selected_preset_id.set("custom".to_string());
-                              yaml_draft.set(txt);
-                              input_drafts.set(HashMap::new());
-                              banner_notice.set(Some(format!("已加载本地工作流文件：{fname}")));
-                            }
-                          });
-                        },
-                      }
-                      Button {
-                        variant: ButtonVariant::Outline,
-                        size: ButtonSize::Sm,
-                        class: "h-6 px-1.5 text-[11px]".to_string(),
-                        "data-testid": "export-yaml-btn",
-                        onclick: move |_| {
-                          let fname = build_yaml_download_filename(inspected.peek().name.as_deref());
-                          if let Err(err) = trigger_text_download(&yaml_draft.peek(), "text/yaml;charset=utf-8", &fname) {
-                            banner_error.set(Some(err));
-                          }
-                        },
-                        "💾 导出"
-                      }
-                      Button {
-                        variant: ButtonVariant::Outline,
-                        size: ButtonSize::Sm,
-                        class: "h-6 px-1.5 text-[11px]".to_string(),
-                        "data-testid": "bookmark-template-btn",
-                        onclick: move |_| {
-                          let cur_name = inspected
-                            .peek()
-                            .name
-                            .clone()
-                            .unwrap_or_else(|| "我的自定义工作流".to_string());
-                          save_tpl_title.set(cur_name);
-                          save_tpl_open.set(!save_tpl_open());
-                        },
-                        "★ 收藏"
-                      }
-                    }
+              if left_tab() == LeftPaneTab::Inputs {
+                div { class: "flex-1 overflow-y-auto p-3 space-y-4",
+                  // 1. Core Inputs (directly visible, Chinese-first labels)
+                  div { class: "space-y-2.5",
+                    {render_inputs_form(&core_inputs, &cur_drafts)}
                   }
 
-                  if save_tpl_open() {
-                    div { class: "flex items-center gap-1.5 rounded border border-border bg-muted/30 p-1.5",
-                      Input {
-                        class: "h-7 text-xs flex-1".to_string(),
-                        placeholder: "输入收藏模板名称…".to_string(),
-                        value: save_tpl_title(),
-                        on_value_change: move |v: String| save_tpl_title.set(v),
-                      }
-                      Button {
-                        variant: ButtonVariant::Primary,
-                        size: ButtonSize::Sm,
-                        class: "h-7 px-2 text-xs".to_string(),
-                        onclick: move |_| {
-                          let cur_list = personal_templates.peek().clone();
-                          let cur_sel = selected_preset_id.peek().clone();
-                          let existing_id = cur_sel.strip_prefix("personal:");
-                          let title = save_tpl_title.peek().clone();
-                          let yml = yaml_draft.peek().clone();
-                          match build_personal_templates_preference_patch(
-                            &cur_list,
-                            existing_id,
-                            &title,
-                            &yml,
-                            "刚刚",
-                          ) {
-                            Ok((next_list, patch)) => {
-                              if let Ok(raw) = serde_json::to_string(&next_list) {
-                                write_storage(STORAGE_PERSONAL_TPL_KEY, &raw);
-                              }
-                              if let Some(first) = next_list.first() {
-                                selected_preset_id.set(format!("personal:{}", first.id));
-                                banner_notice.set(Some(format!("已保存个人模板「{}」", first.title)));
-                              }
-                              personal_templates.set(next_list);
-                              save_tpl_open.set(false);
-                              let ten = tenant_id.peek().clone();
-                              let tok = tok_save_tpl.clone();
-                              spawn(async move {
-                                let _ = put_preferences(&patch, &ten, &tok).await;
-                              });
-                            }
-                            Err(err) => banner_error.set(Some(err)),
-                          }
-                        },
-                        "保存"
-                      }
-                    }
-                  }
-
-                  // Category pills
-                  div { class: "flex flex-wrap gap-1",
-                    for cat in PRESET_CATEGORIES {
-                      {
-                        let active = cur_cat == *cat;
-                        let cat_s = (*cat).to_string();
-                        rsx! {
-                          Button {
-                            key: "cat-{cat}",
-                            variant: if active { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
-                            size: ButtonSize::Sm,
-                            class: "h-6 px-2 text-[11px]".to_string(),
-                            onclick: move |_| preset_category.set(cat_s.clone()),
-                            "{cat}"
-                          }
+                  // 2. Collapsible: Model & Budget
+                  div { class: "rounded-lg border border-border/80 bg-muted/15 overflow-hidden",
+                    button {
+                      r#type: "button",
+                      "data-testid": "toggle-model-budget-section",
+                      class: "w-full flex items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-foreground hover:bg-muted/40 transition-colors cursor-pointer",
+                      onclick: move |_| model_section_open.set(!model_section_open()),
+                      div { class: "flex items-center gap-1.5",
+                        svg {
+                          width: "12",
+                          height: "12",
+                          view_box: "0 0 24 24",
+                          fill: "none",
+                          stroke: "currentColor",
+                          stroke_width: "2",
+                          stroke_linecap: "round",
+                          stroke_linejoin: "round",
+                          class: if model_section_open() { "rotate-90 transition-transform text-muted-foreground" } else { "transition-transform text-muted-foreground" },
+                          path { d: "m9 18 6-6-6-6" }
                         }
+                        span { "模型与预算" }
+                      }
+                      if has_model_or_budget_override {
+                        Badge { variant: BadgeVariant::Secondary, class: "text-[10px] h-5".to_string(), "已自定义" }
+                      } else {
+                        span { class: "text-[10px] text-muted-foreground", "默认" }
                       }
                     }
-                  }
-
-                  // Preset cards list
-                  div { class: "space-y-1.5 max-h-48 overflow-y-auto pr-0.5",
-                    if visible_presets.is_empty() {
-                      p { class: "text-xs text-muted-foreground", "当前分类暂无模板（点「★ 收藏」保存当前工作流）。" }
-                    } else {
-                      for preset in &visible_presets {
-                        {
-                          let active = selected_preset_id() == preset.id;
-                          let pid = preset.id.clone();
-                          let pyml = preset.yaml.clone();
-                          let personal_del = preset.personal_id.clone();
-                          let tok_d = tok_del_tpl.clone();
-                          rsx! {
-                            div {
-                              key: "preset-{preset.id}",
-                              class: if active {
-                                "flex items-start gap-1 rounded-md border border-primary bg-primary/5 p-2"
-                              } else {
-                                "flex items-start gap-1 rounded-md border border-border bg-background hover:bg-accent/50 p-2"
+                    if model_section_open() {
+                      div { class: "px-3 pb-3 pt-1 space-y-2.5 border-t border-border/60",
+                        div { class: "space-y-1",
+                          div { class: "flex items-baseline justify-between text-xs",
+                            label { class: "font-medium", "全局推理模型覆盖" }
+                            span { class: "text-[10px] font-mono text-muted-foreground", "model" }
+                          }
+                          Combobox {
+                            id: Some("studio-model-override".to_string()),
+                            allow_custom_value: true,
+                            value: Some(model_override()),
+                            open: Some(model_combo_open()),
+                            on_open_change: move |o| model_combo_open.set(o),
+                            on_value_change: move |v: String| {
+                              write_storage(STORAGE_MODEL_OVERRIDE_KEY, &v);
+                              model_override.set(v);
+                            },
+                            ComboboxInput {
+                              class: "h-8 w-full rounded-md border border-input bg-background px-2.5 py-1 text-xs".to_string(),
+                              value: model_override(),
+                              placeholder: "留空则按各节点默认模型".to_string(),
+                              on_value_change: move |v: String| {
+                                write_storage(STORAGE_MODEL_OVERRIDE_KEY, &v);
+                                model_override.set(v);
                               },
-                              button {
-                                r#type: "button",
-                                class: "flex-1 text-left min-w-0",
-                                "data-testid": "preset-card-{preset.id}",
-                                onclick: move |_| apply_selected_preset(pid.clone(), pyml.clone()),
-                                div { class: "flex items-center justify-between gap-1",
-                                  strong { class: "text-xs font-semibold truncate", "{preset.title}" }
-                                  Badge { variant: BadgeVariant::Outline, class: "text-[10px] shrink-0".to_string(), "{preset.badge}" }
+                            }
+                            ComboboxContent {
+                              ComboboxList {
+                                if filtered_models.is_empty() {
+                                  ComboboxEmpty { "按 Enter 使用自定义模型名" }
+                                } else {
+                                  for m in filtered_models.clone() {
+                                    ComboboxItem { key: "{m}", value: m.clone(), "{m}" }
+                                  }
                                 }
-                                p { class: "text-[11px] text-muted-foreground line-clamp-2 mt-0.5", "{preset.subtitle}" }
                               }
-                              if let Some(personal_id) = personal_del {
-                                Button {
-                                  variant: ButtonVariant::Ghost,
-                                  size: ButtonSize::Sm,
-                                  class: "h-6 w-6 p-0 text-xs text-destructive shrink-0".to_string(),
-                                  onclick: move |_| {
-                                    let (next_list, patch) = remove_personal_template_patch(&personal_templates.peek(), &personal_id);
-                                    if let Ok(raw) = serde_json::to_string(&next_list) {
-                                      write_storage(STORAGE_PERSONAL_TPL_KEY, &raw);
-                                    }
-                                    personal_templates.set(next_list);
-                                    let ten = tenant_id.peek().clone();
-                                    let tok = tok_d.clone();
-                                    spawn(async move {
-                                      let _ = put_preferences(&patch, &ten, &tok).await;
-                                    });
-                                  },
-                                  "✕"
+                            }
+                          }
+                        }
+                        div { class: "space-y-1",
+                          div { class: "flex items-baseline justify-between text-xs",
+                            label { class: "font-medium", "单次运行预算上限 (USD)" }
+                            span { class: "text-[10px] font-mono text-muted-foreground", "cost_limit_usd" }
+                          }
+                          Input {
+                            class: "h-8 text-xs font-mono".to_string(),
+                            "data-testid": "studio-cost-limit-input",
+                            placeholder: "例如 1.50（留空不设上限）".to_string(),
+                            value: cost_limit_draft(),
+                            on_value_change: move |v: String| cost_limit_draft.set(v),
+                          }
+                        }
+                      }
+                    }
+                  }
+
+                  // 3. Collapsible: Advanced & Internal Inputs
+                  if !advanced_inputs.is_empty() {
+                    div { class: "rounded-lg border border-border/80 bg-muted/15 overflow-hidden",
+                      button {
+                        r#type: "button",
+                        "data-testid": "toggle-advanced-inputs-section",
+                        class: "w-full flex items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-foreground hover:bg-muted/40 transition-colors cursor-pointer",
+                        onclick: move |_| advanced_inputs_open.set(!advanced_inputs_open()),
+                        div { class: "flex items-center gap-1.5",
+                          svg {
+                            width: "12",
+                            height: "12",
+                            view_box: "0 0 24 24",
+                            fill: "none",
+                            stroke: "currentColor",
+                            stroke_width: "2",
+                            stroke_linecap: "round",
+                            stroke_linejoin: "round",
+                            class: if advanced_inputs_open() { "rotate-90 transition-transform text-muted-foreground" } else { "transition-transform text-muted-foreground" },
+                            path { d: "m9 18 6-6-6-6" }
+                          }
+                          span { "高级与内部参数" }
+                        }
+                        span { class: "text-[10px] font-mono text-muted-foreground", "{advanced_inputs.len()} 项" }
+                      }
+                      if advanced_inputs_open() {
+                        div { class: "px-3 pb-3 pt-2 border-t border-border/60",
+                          {render_inputs_form(&advanced_inputs, &cur_drafts)}
+                        }
+                      }
+                    }
+                  }
+
+                  // 4. Collapsible: Recent Runs
+                  if !recent_runs().is_empty() {
+                    div { class: "rounded-lg border border-border/80 bg-muted/15 overflow-hidden",
+                      button {
+                        r#type: "button",
+                        "data-testid": "toggle-recent-runs-section",
+                        class: "w-full flex items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-foreground hover:bg-muted/40 transition-colors cursor-pointer",
+                        onclick: move |_| recent_runs_open.set(!recent_runs_open()),
+                        div { class: "flex items-center gap-1.5",
+                          svg {
+                            width: "12",
+                            height: "12",
+                            view_box: "0 0 24 24",
+                            fill: "none",
+                            stroke: "currentColor",
+                            stroke_width: "2",
+                            stroke_linecap: "round",
+                            stroke_linejoin: "round",
+                            class: if recent_runs_open() { "rotate-90 transition-transform text-muted-foreground" } else { "transition-transform text-muted-foreground" },
+                            path { d: "m9 18 6-6-6-6" }
+                          }
+                          span { "最近运行记录" }
+                        }
+                        span { class: "text-[10px] font-mono text-muted-foreground", "{recent_runs().len()}" }
+                      }
+                      if recent_runs_open() {
+                        div { class: "px-2.5 pb-2.5 pt-1.5 space-y-1 border-t border-border/60",
+                          for r in recent_runs().into_iter().take(6) {
+                            {
+                              let rid_click = r.id.clone();
+                              let rid_cmp = r.id.clone();
+                              let is_cur = cur_run_id == r.id;
+                              let tok_r = tok_recent_click.clone();
+                              let cur_r_for_cmp = cur_run_id.clone();
+                              rsx! {
+                                div { key: "rr-{r.id}", class: "flex items-center gap-1",
+                                  Button {
+                                    variant: if is_cur { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
+                                    size: ButtonSize::Sm,
+                                    class: "h-7 flex-1 justify-between px-2 text-[11px] font-mono".to_string(),
+                                    onclick: move |_| {
+                                      let ten = tenant_id.peek().clone();
+                                      watch_run(rid_click.clone(), tok_r.clone(), ten);
+                                    },
+                                    span { "{short_id(&r.id)}" }
+                                    Badge { variant: BadgeVariant::Outline, class: "text-[10px]".to_string(), "{r.status}" }
+                                  }
+                                  Button {
+                                    variant: ButtonVariant::Ghost,
+                                    size: ButtonSize::Sm,
+                                    class: "h-7 px-2 text-[11px] text-muted-foreground".to_string(),
+                                    onclick: move |_| {
+                                      let href = if !cur_r_for_cmp.is_empty() && cur_r_for_cmp != rid_cmp {
+                                        format!(
+                                          "/ui/runs/{}/compare?against={}",
+                                          encode_uri_component(&cur_r_for_cmp),
+                                          encode_uri_component(&rid_cmp)
+                                        )
+                                      } else {
+                                        format!("/ui/runs/{}/compare", encode_uri_component(&rid_cmp))
+                                      };
+                                      on_navigate.call(href);
+                                    },
+                                    "对比"
+                                  }
                                 }
                               }
                             }
@@ -1709,142 +2290,35 @@ pub fn WorkflowStudioPage(
                     }
                   }
                 }
-
-                Separator {}
-
-                // Parameters section
-                div { class: "space-y-2.5",
-                  span { class: "text-xs font-semibold block", "调试输入参数 ({insp_now.inputs.len()})" }
-                  div { class: "space-y-1",
-                    label { class: "text-xs font-medium block", "全局推理模型覆盖 (model)" }
-                    Combobox {
-                      id: Some("studio-model-override".to_string()),
-                      allow_custom_value: true,
-                      value: Some(model_override()),
-                      open: Some(model_combo_open()),
-                      on_open_change: move |o| model_combo_open.set(o),
-                      on_value_change: move |v: String| {
-                        write_storage(STORAGE_MODEL_OVERRIDE_KEY, &v);
-                        model_override.set(v);
-                      },
-                      ComboboxInput {
-                        class: "h-8 w-full rounded-md border border-input bg-background px-2.5 py-1 text-xs".to_string(),
-                        value: model_override(),
-                        placeholder: "例如 deepseek-chat / gpt-4o-mini（留空按节点）".to_string(),
-                        on_value_change: move |v: String| {
-                          write_storage(STORAGE_MODEL_OVERRIDE_KEY, &v);
-                          model_override.set(v);
-                        },
-                      }
-                      ComboboxContent {
-                        ComboboxList {
-                          if filtered_models.is_empty() {
-                            ComboboxEmpty { "按 Enter 使用自定义模型名" }
-                          } else {
-                            for m in filtered_models.clone() {
-                              ComboboxItem { key: "{m}", value: m.clone(), "{m}" }
-                            }
-                          }
-                        }
+              } else {
+                // Dedicated full-height YAML source tab
+                div { class: "flex-1 min-h-0 flex flex-col p-3 gap-2",
+                  div { class: "flex items-center justify-between text-[11px] text-muted-foreground",
+                    span {
+                      if insp_now.diagnostics.valid {
+                        "拓扑有效 · {insp_now.nodes.len()} 节点 / {insp_now.edges.len()} 边"
+                      } else {
+                        "检测到语法或拓扑校验问题"
                       }
                     }
-                  }
-                  div { class: "space-y-1",
-                    label { class: "text-xs font-medium block", "单次运行预算上限 USD (cost_limit_usd)" }
-                    Input {
-                      class: "h-8 text-xs font-mono".to_string(),
-                      "data-testid": "studio-cost-limit-input",
-                      placeholder: "例如 1.50（留空不设额外上限）".to_string(),
-                      value: cost_limit_draft(),
-                      on_value_change: move |v: String| cost_limit_draft.set(v),
+                    Button {
+                      variant: ButtonVariant::Ghost,
+                      size: ButtonSize::Sm,
+                      class: "h-6 px-2 text-[11px]".to_string(),
+                      onclick: move |_| yaml_drawer_open.set(true),
+                      "全屏编辑"
                     }
                   }
-                  {render_inputs_form(&insp_now.inputs, &cur_drafts)}
-                }
-
-                Separator {}
-
-                // Inline YAML Editor
-                div { class: "space-y-2",
-                  div { class: "flex items-center justify-between",
-                    span { class: "text-xs font-semibold", "YAML 编排源码" }
-                    div { class: "flex items-center gap-1",
-                      Button {
-                        variant: ButtonVariant::Ghost,
-                        size: ButtonSize::Sm,
-                        class: "h-6 px-2 text-[11px]".to_string(),
-                        onclick: move |_| yaml_drawer_open.set(true),
-                        "⤢ 全屏"
-                      }
-                      Button {
-                        variant: ButtonVariant::Ghost,
-                        size: ButtonSize::Sm,
-                        class: "h-6 px-2 text-[11px]".to_string(),
-                        onclick: move |_| show_yaml_editor.set(!show_yaml_editor()),
-                        if show_yaml_editor() { "收起" } else { "展开" }
-                      }
-                    }
-                  }
-                  if show_yaml_editor() {
+                  div { class: "flex-1 min-h-0 overflow-y-auto",
                     YamlCodeEditor {
                       test_id: "studio-yaml-editor".to_string(),
                       aria_label: "YAML 编排源码".to_string(),
                       value: yaml_draft(),
-                      rows: 12,
+                      rows: 22,
                       on_change: move |next: String| {
                         selected_preset_id.set("custom".to_string());
                         yaml_draft.set(next);
                       },
-                    }
-                  }
-                }
-
-                // Recent Runs
-                if !recent_runs().is_empty() {
-                  Separator {}
-                  div { class: "space-y-1.5",
-                    span { class: "text-xs font-semibold block", "最近运行记录" }
-                    for r in recent_runs().into_iter().take(6) {
-                      {
-                        let rid_click = r.id.clone();
-                        let rid_cmp = r.id.clone();
-                        let is_cur = cur_run_id == r.id;
-                        let tok_r = tok_recent_click.clone();
-                        let cur_r_for_cmp = cur_run_id.clone();
-                        rsx! {
-                          div { key: "rr-{r.id}", class: "flex items-center gap-1",
-                            Button {
-                              variant: if is_cur { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
-                              size: ButtonSize::Sm,
-                              class: "h-7 flex-1 justify-between px-2 text-[11px] font-mono".to_string(),
-                              onclick: move |_| {
-                                let ten = tenant_id.peek().clone();
-                                watch_run(rid_click.clone(), tok_r.clone(), ten);
-                              },
-                              span { "{short_id(&r.id)}" }
-                              Badge { variant: BadgeVariant::Outline, class: "text-[10px]".to_string(), "{r.status}" }
-                            }
-                            Button {
-                              variant: ButtonVariant::Outline,
-                              size: ButtonSize::Sm,
-                              class: "h-7 px-2 text-[11px]".to_string(),
-                              onclick: move |_| {
-                                let href = if !cur_r_for_cmp.is_empty() && cur_r_for_cmp != rid_cmp {
-                                  format!(
-                                    "/ui/runs/{}/compare?against={}",
-                                    encode_uri_component(&cur_r_for_cmp),
-                                    encode_uri_component(&rid_cmp)
-                                  )
-                                } else {
-                                  format!("/ui/runs/{}/compare", encode_uri_component(&rid_cmp))
-                                };
-                                on_navigate.call(href);
-                              },
-                              "对比"
-                            }
-                          }
-                        }
-                      }
                     }
                   }
                 }
@@ -1859,172 +2333,19 @@ pub fn WorkflowStudioPage(
                 max: 44.0,
                 on_resize: move |delta: f64| {
                   let l = ResizablePanelState::new(left_size(), 16.0, 44.0);
-                  let c = ResizablePanelState::new(center_size(), 28.0, 72.0);
-                  let (nl, nc) = resizable_resize_pair(l, c, delta);
+                  let c = ResizablePanelState::new(eff_center, 28.0, 100.0);
+                  let (nl, _nc) = resizable_resize_pair(l, c, delta);
                   left_size.set(nl.size);
-                  center_size.set(nc.size);
                 },
               }
             }
 
-            // CENTER PANE: Debug Transport Deck + Pure-Rust DAG Canvas
+            // CENTER PANE: Clean Full-Height Pure-Rust DAG Canvas
             ResizablePanel {
-              size: center_size(),
+              size: eff_center,
               min_size: 28.0,
-              max_size: 84.0,
-              class: "h-full flex flex-col overflow-hidden".to_string(),
-              // Transport Deck
-              div { class: "shrink-0 border-b border-border bg-muted/30 px-2.5 py-2 flex flex-wrap items-center justify-between gap-2",
-                div { class: "flex flex-wrap items-center gap-1.5",
-                  if left_collapsed() {
-                    Button {
-                      variant: ButtonVariant::Ghost,
-                      size: ButtonSize::Sm,
-                      class: "h-7 px-2 text-xs".to_string(),
-                      "data-testid": "studio-reopen-left-btn",
-                      onclick: move |_| left_collapsed.set(false),
-                      "☰ 展开左栏"
-                    }
-                  }
-                  if right_collapsed() {
-                    Button {
-                      variant: ButtonVariant::Ghost,
-                      size: ButtonSize::Sm,
-                      class: "h-7 px-2 text-xs".to_string(),
-                      "data-testid": "studio-reopen-right-btn",
-                      onclick: move |_| right_collapsed.set(false),
-                      "◧ 展开观测"
-                    }
-                  }
-
-                  Button {
-                    variant: ButtonVariant::Primary,
-                    size: ButtonSize::Sm,
-                    class: "h-7 px-2.5 text-xs".to_string(),
-                    "data-testid": "launch-debug-run",
-                    disabled: submit_busy() || !insp_now.diagnostics.valid,
-                    onclick: move |_| do_launch_run(StudioPosture::Debug),
-                    if submit_busy() { "启动中…" } else { "🔍 启动单步调试" }
-                  }
-
-                  div { class: "flex items-center gap-1.5 px-1 text-xs text-muted-foreground",
-                    Checkbox {
-                      checked: step_every_node(),
-                      on_checked_change: move |next: bool| {
-                        step_every_node.set(next);
-                        let rid = run_id.peek().clone();
-                        if !rid.is_empty() && matches!(*stream_state.peek(), "loading" | "streaming") {
-                          let ten = tenant_id.peek().clone();
-                          let tok = tok_step_toggle.clone();
-                          let bps = breakpoints.peek().clone();
-                          spawn(async move {
-                            let payload = serde_json::json!({
-                              "action": "set_breakpoints",
-                              "breakpoints": bps,
-                              "step_every_node": next,
-                            });
-                            let _ = send_debug_command(&rid, &payload, &ten, &tok).await;
-                          });
-                        }
-                      },
-                    }
-                    span { "每步暂停" }
-                  }
-
-                  Button {
-                    variant: ButtonVariant::Secondary,
-                    size: ButtonSize::Sm,
-                    class: "h-7 px-2 text-xs".to_string(),
-                    "data-testid": "debug-step-next",
-                    disabled: effective_paused.is_none() || debug_action_busy(),
-                    onclick: move |_| do_debug_action("step", None),
-                    "▶ 单步下一步"
-                  }
-                  Button {
-                    variant: ButtonVariant::Secondary,
-                    size: ButtonSize::Sm,
-                    class: "h-7 px-2 text-xs".to_string(),
-                    "data-testid": "debug-continue-run",
-                    disabled: effective_paused.is_none() || debug_action_busy(),
-                    onclick: move |_| do_debug_action("continue", None),
-                    "⏭ 继续跑完"
-                  }
-                  Button {
-                    variant: ButtonVariant::Ghost,
-                    size: ButtonSize::Sm,
-                    class: "h-7 px-2 text-xs text-destructive".to_string(),
-                    disabled: !is_run_active || debug_action_busy(),
-                    onclick: move |_| do_cancel_run(),
-                    "⏹ 终止"
-                  }
-                  if can_resume_run {
-                    Button {
-                      variant: ButtonVariant::Secondary,
-                      size: ButtonSize::Sm,
-                      class: "h-7 px-2 text-xs".to_string(),
-                      "data-testid": "open-resume-plan-btn",
-                      onclick: move |_| do_open_resume_plan(),
-                      "↻ 断点续跑"
-                    }
-                  }
-                  if !cur_run_id.is_empty() && (!artifacts().is_empty() || !deliverables.is_empty()) {
-                    Button {
-                      variant: ButtonVariant::Outline,
-                      size: ButtonSize::Sm,
-                      class: "h-7 px-2 text-xs".to_string(),
-                      "data-testid": "download-artifacts-zip-debug",
-                      disabled: zip_export_busy(),
-                      onclick: move |_| do_export_zip(),
-                      if zip_export_busy() { "打包中…" } else { "📦 .zip" }
-                    }
-                    if cur_active_run.as_ref().is_some_and(|r| r.status == "succeeded") {
-                      Button {
-                        variant: ButtonVariant::Secondary,
-                        size: ButtonSize::Sm,
-                        class: "h-7 px-2 text-xs".to_string(),
-                        "data-testid": "open-attach-notebook-btn",
-                        onclick: move |_| do_open_attach(),
-                        "📥 存入笔记本"
-                      }
-                    }
-                  }
-                }
-
-                // Live status & spend pills
-                div { class: "flex items-center gap-1.5 flex-wrap",
-                  if reduced.total_cost_usd > 0.0 || effective_cost_limit_usd.is_some() {
-                    span { "data-testid": "studio-live-spend-pill",
-                      Badge {
-                        variant: if reduced.cost_limit_exceeded.is_some() { BadgeVariant::Destructive } else { BadgeVariant::Outline },
-                        class: "font-mono text-[11px]".to_string(),
-                        "💰 {format_spend_usd(reduced.total_cost_usd)}"
-                        if let Some(lim) = effective_cost_limit_usd {
-                          " / {format_spend_usd(lim)}"
-                        }
-                      }
-                    }
-                  }
-                  if let Some(pause) = &effective_paused {
-                    Badge { variant: BadgeVariant::Default, class: "text-[11px] bg-amber-500 text-white".to_string(),
-                      "⏸ 已暂停于 #{pause.node_id}"
-                    }
-                  } else if is_run_active {
-                    Badge { variant: BadgeVariant::Default, class: "text-[11px]".to_string(),
-                      "● 运行中 · {completed_count}/{insp_now.nodes.len()}"
-                    }
-                  } else if let Some(run) = &cur_active_run {
-                    Badge { variant: BadgeVariant::Secondary, class: "text-[11px]".to_string(),
-                      "{run.status} · {completed_count}/{insp_now.nodes.len()}"
-                    }
-                  } else {
-                    Badge { variant: BadgeVariant::Outline, class: "text-[11px]".to_string(),
-                      "就绪 · {insp_now.levels.len()} 层拓扑"
-                    }
-                  }
-                }
-              }
-
-              // Pure-Rust DAG Canvas
+              max_size: 100.0,
+              class: "flex-1 h-full flex flex-col overflow-hidden".to_string(),
               div { class: "flex-1 min-h-0",
                 WorkflowGraphCanvas {
                   nodes: insp_now.nodes.clone(),
@@ -2048,14 +2369,13 @@ pub fn WorkflowStudioPage(
             if !right_collapsed() {
               ResizableHandle {
                 orientation: LayoutOrientation::Horizontal,
-                value: right_size(),
-                min: 20.0,
-                max: 48.0,
+                value: eff_left + eff_center,
+                min: eff_left + 28.0,
+                max: 80.0,
                 on_resize: move |delta: f64| {
-                  let c = ResizablePanelState::new(center_size(), 28.0, 72.0);
+                  let c = ResizablePanelState::new(eff_center, 28.0, 100.0);
                   let r = ResizablePanelState::new(right_size(), 20.0, 48.0);
-                  let (nc, nr) = resizable_resize_pair(c, r, delta);
-                  center_size.set(nc.size);
+                  let (_nc, nr) = resizable_resize_pair(c, r, delta);
                   right_size.set(nr.size);
                 },
               }
@@ -2063,7 +2383,7 @@ pub fn WorkflowStudioPage(
 
             // RIGHT PANE: Node Config + Live I/O Inspector
             ResizablePanel {
-              size: if right_collapsed() { 0.0 } else { right_size() },
+              size: eff_right,
               min_size: 20.0,
               max_size: 48.0,
               collapsed: right_collapsed(),
@@ -2102,6 +2422,8 @@ pub fn WorkflowStudioPage(
                 on_collapse_pane: Some(EventHandler::new(move |_| right_collapsed.set(true))),
               }
             }
+          }
+        }
           }
         }
       } else {
@@ -2153,51 +2475,122 @@ pub fn WorkflowStudioPage(
                     }
                   }
                 }
-                div { class: "space-y-1",
-                  label { class: "text-xs font-medium block", "全局推理模型覆盖 (model)" }
-                  Input {
-                    class: "h-8 text-xs".to_string(),
-                    placeholder: "例如 deepseek-chat / gpt-4o-mini（留空按节点）".to_string(),
-                    value: model_override(),
-                    on_value_change: move |v: String| {
-                      write_storage(STORAGE_MODEL_OVERRIDE_KEY, &v);
-                      model_override.set(v);
-                    },
+                {render_inputs_form(&core_inputs, &cur_drafts)}
+
+                // Collapsible Model & Budget in Release Mode
+                div { class: "rounded-lg border border-border/80 bg-muted/15 overflow-hidden",
+                  button {
+                    r#type: "button",
+                    class: "w-full flex items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-foreground hover:bg-muted/40 transition-colors cursor-pointer",
+                    onclick: move |_| model_section_open.set(!model_section_open()),
+                    div { class: "flex items-center gap-1.5",
+                      svg {
+                        width: "12",
+                        height: "12",
+                        view_box: "0 0 24 24",
+                        fill: "none",
+                        stroke: "currentColor",
+                        stroke_width: "2",
+                        stroke_linecap: "round",
+                        stroke_linejoin: "round",
+                        class: if model_section_open() { "rotate-90 transition-transform text-muted-foreground" } else { "transition-transform text-muted-foreground" },
+                        path { d: "m9 18 6-6-6-6" }
+                      }
+                      span { "模型与预算" }
+                    }
+                    if has_model_or_budget_override {
+                      Badge { variant: BadgeVariant::Secondary, class: "text-[10px] h-5".to_string(), "已自定义" }
+                    } else {
+                      span { class: "text-[10px] text-muted-foreground", "默认" }
+                    }
+                  }
+                  if model_section_open() {
+                    div { class: "px-3 pb-3 pt-1 space-y-2.5 border-t border-border/60",
+                      div { class: "space-y-1",
+                        label { class: "text-xs font-medium block", "全局推理模型覆盖" }
+                        Input {
+                          class: "h-8 text-xs".to_string(),
+                          placeholder: "留空则按各节点默认模型".to_string(),
+                          value: model_override(),
+                          on_value_change: move |v: String| {
+                            write_storage(STORAGE_MODEL_OVERRIDE_KEY, &v);
+                            model_override.set(v);
+                          },
+                        }
+                      }
+                      div { class: "space-y-1",
+                        label { class: "text-xs font-medium block", "单次运行预算上限 (USD)" }
+                        Input {
+                          class: "h-8 text-xs font-mono".to_string(),
+                          placeholder: "例如 1.50（留空不设上限）".to_string(),
+                          value: cost_limit_draft(),
+                          on_value_change: move |v: String| cost_limit_draft.set(v),
+                        }
+                      }
+                    }
                   }
                 }
-                div { class: "space-y-1",
-                  label { class: "text-xs font-medium block", "单次运行预算上限 USD (cost_limit_usd)" }
-                  Input {
-                    class: "h-8 text-xs font-mono".to_string(),
-                    placeholder: "例如 1.50（留空不设额外上限）".to_string(),
-                    value: cost_limit_draft(),
-                    on_value_change: move |v: String| cost_limit_draft.set(v),
+
+                if !advanced_inputs.is_empty() {
+                  div { class: "rounded-lg border border-border/80 bg-muted/15 overflow-hidden",
+                    button {
+                      r#type: "button",
+                      class: "w-full flex items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-foreground hover:bg-muted/40 transition-colors cursor-pointer",
+                      onclick: move |_| advanced_inputs_open.set(!advanced_inputs_open()),
+                      div { class: "flex items-center gap-1.5",
+                        svg {
+                          width: "12",
+                          height: "12",
+                          view_box: "0 0 24 24",
+                          fill: "none",
+                          stroke: "currentColor",
+                          stroke_width: "2",
+                          stroke_linecap: "round",
+                          stroke_linejoin: "round",
+                          class: if advanced_inputs_open() { "rotate-90 transition-transform text-muted-foreground" } else { "transition-transform text-muted-foreground" },
+                          path { d: "m9 18 6-6-6-6" }
+                        }
+                        span { "高级与内部参数" }
+                      }
+                      span { class: "text-[10px] font-mono text-muted-foreground", "{advanced_inputs.len()} 项" }
+                    }
+                    if advanced_inputs_open() {
+                      div { class: "px-3 pb-3 pt-2 border-t border-border/60",
+                        {render_inputs_form(&advanced_inputs, &cur_drafts)}
+                      }
+                    }
                   }
                 }
-                {render_inputs_form(&insp_now.inputs, &cur_drafts)}
               }
 
               div { class: "p-3 border-t border-border bg-muted/20 flex flex-wrap gap-2",
                 Button {
                   variant: ButtonVariant::Primary,
-                  class: "flex-1".to_string(),
+                  class: "flex-1 gap-1.5".to_string(),
                   "data-testid": "launch-release-run",
                   disabled: submit_busy() || !insp_now.diagnostics.valid,
-                  onclick: move |_| do_launch_run(StudioPosture::Release),
-                  if submit_busy() { "正在提交并发任务…" } else { "🚀 一键运行整个流程" }
+                  onclick: move |_| do_launch_run_rel(StudioPosture::Release),
+                  svg {
+                    width: "13",
+                    height: "13",
+                    view_box: "0 0 24 24",
+                    fill: "currentColor",
+                    polygon { points: "6 3 20 12 6 21 6 3" }
+                  }
+                  if submit_busy() { "正在提交并发任务…" } else { "一键运行整个流程" }
                 }
                 if can_resume_run {
                   Button {
                     variant: ButtonVariant::Secondary,
                     "data-testid": "open-resume-plan-release-btn",
-                    onclick: move |_| do_open_resume_plan(),
-                    "↻ 从断点续跑"
+                    onclick: move |_| do_open_resume_plan_rel(),
+                    "从断点续跑"
                   }
                 }
                 if is_run_active {
                   Button {
                     variant: ButtonVariant::Destructive,
-                    onclick: move |_| do_cancel_run(),
+                    onclick: move |_| do_cancel_run_rel(),
                     "终止"
                   }
                 }
@@ -2323,16 +2716,16 @@ pub fn WorkflowStudioPage(
                       size: ButtonSize::Sm,
                       "data-testid": "download-artifacts-zip-release",
                       disabled: zip_export_busy(),
-                      onclick: move |_| do_export_zip(),
-                      if zip_export_busy() { "正在打包…" } else { "📦 一键打包下载 (.zip)" }
+                      onclick: move |_| do_export_zip_rel(),
+                      if zip_export_busy() { "正在打包…" } else { "一键打包下载 (.zip)" }
                     }
                     if cur_active_run.as_ref().is_some_and(|r| r.status == "succeeded") {
                       Button {
                         variant: ButtonVariant::Secondary,
                         size: ButtonSize::Sm,
                         "data-testid": "open-attach-notebook-btn-release",
-                        onclick: move |_| do_open_attach(),
-                        "📥 存入笔记本"
+                        onclick: move |_| do_open_attach_rel(),
+                        "存入笔记本"
                       }
                     }
                   }
@@ -2591,11 +2984,296 @@ pub fn WorkflowStudioPage(
                   resume_action_busy.set(false);
                 });
               },
-              if resume_action_busy() { "正在恢复…" } else { "▶ 确认从断点续跑" }
+              if resume_action_busy() { "正在恢复…" } else { "确认从断点续跑" }
             }
           }
         }
       }
+
+      // 6. Workflow Template Library Dialog (decoupled from sidebar for calm, spacious browsing)
+      Dialog {
+        open: Some(templates_dialog_open()),
+        on_open_change: move |o: bool| templates_dialog_open.set(o),
+        DialogOverlay {}
+        DialogContent {
+          class: "max-w-3xl max-h-[82vh] flex flex-col gap-3".to_string(),
+          "data-testid": "studio-templates-dialog",
+          div { class: "flex items-start justify-between gap-3",
+            div {
+              DialogTitle { "工作流模板库" }
+              DialogDescription { "选择预设模板快速上手，或导入、导出与收藏你的自定义工作流（共 {all_presets.len()} 套）" }
+            }
+            div { class: "flex items-center gap-1.5 shrink-0",
+              label {
+                class: "cursor-pointer inline-flex items-center gap-1 h-7 px-2.5 rounded-md border border-border bg-background hover:bg-accent text-xs transition-colors",
+                r#for: "studio-import-yaml-file",
+                "打开本地 YAML"
+              }
+              Button {
+                variant: ButtonVariant::Outline,
+                size: ButtonSize::Sm,
+                class: "h-7 px-2.5 text-xs".to_string(),
+                onclick: move |_| {
+                  let cur_name = inspected
+                    .peek()
+                    .name
+                    .clone()
+                    .unwrap_or_else(|| "我的自定义工作流".to_string());
+                  save_tpl_title.set(cur_name);
+                  save_tpl_open.set(!save_tpl_open());
+                },
+                "收藏当前"
+              }
+            }
+          }
+
+          if save_tpl_open() {
+            div { class: "flex items-center gap-2 rounded-lg border border-border bg-muted/30 p-2",
+              Input {
+                class: "h-8 text-xs flex-1".to_string(),
+                placeholder: "输入个人模板名称…".to_string(),
+                value: save_tpl_title(),
+                on_value_change: move |v: String| save_tpl_title.set(v),
+              }
+              Button {
+                variant: ButtonVariant::Primary,
+                size: ButtonSize::Sm,
+                class: "h-8 px-3 text-xs".to_string(),
+                onclick: move |_| {
+                  let cur_list = personal_templates.peek().clone();
+                  let cur_sel = selected_preset_id.peek().clone();
+                  let existing_id = cur_sel.strip_prefix("personal:");
+                  let title = save_tpl_title.peek().clone();
+                  let yml = yaml_draft.peek().clone();
+                  match build_personal_templates_preference_patch(
+                    &cur_list,
+                    existing_id,
+                    &title,
+                    &yml,
+                    "刚刚",
+                  ) {
+                    Ok((next_list, patch)) => {
+                      if let Ok(raw) = serde_json::to_string(&next_list) {
+                        write_storage(STORAGE_PERSONAL_TPL_KEY, &raw);
+                      }
+                      if let Some(first) = next_list.first() {
+                        selected_preset_id.set(format!("personal:{}", first.id));
+                        banner_notice.set(Some(format!("已保存个人模板「{}」", first.title)));
+                      }
+                      personal_templates.set(next_list);
+                      save_tpl_open.set(false);
+                      let ten = tenant_id.peek().clone();
+                      let tok = tok_save_tpl.clone();
+                      spawn(async move {
+                        let _ = put_preferences(&patch, &ten, &tok).await;
+                      });
+                    }
+                    Err(err) => banner_error.set(Some(err)),
+                  }
+                },
+                "保存模板"
+              }
+            }
+          }
+
+          // Search + Category pills
+          div { class: "space-y-2",
+            Input {
+              class: "h-8 text-xs".to_string(),
+              placeholder: "搜索模板名称、用途或关键词…".to_string(),
+              value: template_search(),
+              on_value_change: move |v: String| template_search.set(v),
+            }
+            div { class: "flex flex-wrap gap-1",
+              for cat in PRESET_CATEGORIES {
+                {
+                  let active = cur_cat == *cat;
+                  let cat_s = (*cat).to_string();
+                  rsx! {
+                    Button {
+                      key: "dlg-cat-{cat}",
+                      variant: if active { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
+                      size: ButtonSize::Sm,
+                      class: "h-6 px-2.5 text-[11px]".to_string(),
+                      onclick: move |_| preset_category.set(cat_s.clone()),
+                      "{cat}"
+                    }
+                  }
+                }
+              }
+            }
+          }
+
+          // Spacious 2-column preset cards grid
+          div { class: "flex-1 min-h-0 overflow-y-auto pr-1 grid grid-cols-1 sm:grid-cols-2 gap-2",
+            if visible_presets.is_empty() {
+              div { class: "sm:col-span-2 rounded-lg border border-dashed border-border p-8 text-center text-xs text-muted-foreground",
+                "当前筛选条件下暂无模板。可清除搜索词或点击右上角「收藏当前」保存自定义工作流。"
+              }
+            } else {
+              for preset in &visible_presets {
+                {
+                  let active = selected_preset_id() == preset.id;
+                  let pid = preset.id.clone();
+                  let pyml = preset.yaml.clone();
+                  let personal_del = preset.personal_id.clone();
+                  let tok_d = tok_del_tpl.clone();
+                  rsx! {
+                    div {
+                      key: "preset-{preset.id}",
+                      class: if active {
+                        "flex items-start gap-1.5 rounded-lg border border-primary bg-primary/5 p-3 transition-colors"
+                      } else {
+                        "flex items-start gap-1.5 rounded-lg border border-border bg-background hover:bg-accent/50 p-3 transition-colors"
+                      },
+                      button {
+                        r#type: "button",
+                        class: "flex-1 text-left min-w-0 cursor-pointer",
+                        "data-testid": "preset-card-{preset.id}",
+                        onclick: move |_| {
+                          apply_selected_preset(pid.clone(), pyml.clone());
+                          templates_dialog_open.set(false);
+                        },
+                        div { class: "flex items-center justify-between gap-2",
+                          strong { class: "text-xs font-semibold truncate text-foreground", "{preset.title}" }
+                          Badge { variant: BadgeVariant::Outline, class: "text-[10px] shrink-0".to_string(), "{preset.badge}" }
+                        }
+                        p { class: "text-[11px] text-muted-foreground line-clamp-2 mt-1 leading-relaxed", "{preset.subtitle}" }
+                      }
+                      if let Some(personal_id) = personal_del {
+                        Button {
+                          variant: ButtonVariant::Ghost,
+                          size: ButtonSize::Sm,
+                          class: "h-6 w-6 p-0 text-xs text-destructive shrink-0".to_string(),
+                          onclick: move |_| {
+                            let (next_list, patch) = remove_personal_template_patch(&personal_templates.peek(), &personal_id);
+                            if let Ok(raw) = serde_json::to_string(&next_list) {
+                              write_storage(STORAGE_PERSONAL_TPL_KEY, &raw);
+                            }
+                            personal_templates.set(next_list);
+                            let ten = tenant_id.peek().clone();
+                            let tok = tok_d.clone();
+                            spawn(async move {
+                              let _ = put_preferences(&patch, &ten, &tok).await;
+                            });
+                          },
+                          "✕"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+
+          div { class: "flex justify-end pt-1 border-t border-border",
+            DialogClose { "关闭" }
+          }
+        }
+      }
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::studio_yaml::InspectedInput;
+
+  fn mk_input(
+    name: &str,
+    required: bool,
+    kind: InspectedInputKind,
+    desc: Option<&str>,
+  ) -> InspectedInput {
+    InspectedInput {
+      name: name.to_string(),
+      description: desc.map(str::to_string),
+      required,
+      default: None,
+      kind,
+    }
+  }
+
+  #[test]
+  fn split_inputs_separates_core_from_advanced_on_rich_workflows() {
+    let specs = vec![
+      mk_input("topic", true, InspectedInputKind::String, Some("演讲主题")),
+      mk_input(
+        "audience",
+        false,
+        InspectedInputKind::String,
+        Some("目标听众群体"),
+      ),
+      mk_input(
+        "chunks",
+        false,
+        InspectedInputKind::Json,
+        Some("Notebook 分块"),
+      ),
+      mk_input(
+        "enable_illustrations",
+        false,
+        InspectedInputKind::Boolean,
+        Some("生成配图"),
+      ),
+      mk_input(
+        "export_pdf",
+        false,
+        InspectedInputKind::Boolean,
+        Some("导出 PDF"),
+      ),
+      mk_input(
+        "image_model",
+        false,
+        InspectedInputKind::String,
+        Some("文生图模型"),
+      ),
+    ];
+    let (core, adv) = split_inputs_by_tier(&specs);
+    let core_names: Vec<&str> = core.iter().map(|i| i.name.as_str()).collect();
+    let adv_names: Vec<&str> = adv.iter().map(|i| i.name.as_str()).collect();
+    assert_eq!(core_names, vec!["topic", "audience"]);
+    assert_eq!(
+      adv_names,
+      vec![
+        "chunks",
+        "enable_illustrations",
+        "export_pdf",
+        "image_model"
+      ]
+    );
+  }
+
+  #[test]
+  fn split_inputs_keeps_compact_workflows_flat_except_chunks() {
+    let specs = vec![
+      mk_input("topic", true, InspectedInputKind::String, Some("主题")),
+      mk_input(
+        "enable_web_search",
+        false,
+        InspectedInputKind::Boolean,
+        Some("联网检索"),
+      ),
+      mk_input("chunks", false, InspectedInputKind::Json, Some("分块列表")),
+    ];
+    let (core, adv) = split_inputs_by_tier(&specs);
+    assert_eq!(core.len(), 2);
+    assert_eq!(adv.len(), 1);
+    assert_eq!(adv[0].name, "chunks");
+  }
+
+  #[test]
+  fn input_display_labels_prefers_concise_chinese_lead_phrase() {
+    let spec = mk_input(
+      "focus",
+      false,
+      InspectedInputKind::String,
+      Some("可选聚焦切入角度（在 Notebook 模式下覆盖主线）"),
+    );
+    let (primary, helper) = input_display_labels(&spec);
+    assert_eq!(primary, "可选聚焦切入角度");
+    assert!(helper.as_deref().is_some_and(|h| h.contains("Notebook")));
   }
 }

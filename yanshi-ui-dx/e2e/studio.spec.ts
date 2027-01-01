@@ -2,14 +2,21 @@ import { expect, test } from '@playwright/test';
 
 const baseURL = process.env.BASE_URL ?? 'http://127.0.0.1:8080';
 
-test.describe('Yanshi Studio (Dioxus 0.7) — /ui/studio, redirects, strict CSP & diagnostics', () => {
+test.describe('YanShi (Dioxus 0.7) — /ui/studio, redirects, strict CSP & diagnostics', () => {
   test('redirects / and /ui-dx/* to canonical /ui/* and renders DAG Studio with zero CSP violations', async ({
     page,
     request,
   }) => {
     const rootRes = await request.get(`${baseURL}/`, { maxRedirects: 0 });
     expect(rootRes.status()).toBe(307);
-    expect(rootRes.headers()['location']).toBe('/ui/studio');
+    const desktop = process.env.E2E_DESKTOP === '1';
+    expect(rootRes.headers()['location']).toBe(desktop ? '/ui/notebooks' : '/ui/studio');
+    if (desktop) {
+      await page.goto(baseURL);
+      await expect(page.getByTestId('notebook-workspace')).toBeVisible();
+      const preset = await request.get(baseURL + '/?preset=demo&run=r1', { maxRedirects: 0 });
+      expect(preset.headers()['location']).toBe('/ui/studio?preset=demo&run=r1');
+    }
 
     const dxRes = await request.get(`${baseURL}/ui-dx/notebooks/demo?tab=sources`, {
       maxRedirects: 0,
@@ -44,6 +51,7 @@ test.describe('Yanshi Studio (Dioxus 0.7) — /ui/studio, redirects, strict CSP 
     await expect(page.getByTestId('release-preset-select')).toBeVisible();
 
     // Navigate to Diagnostics via top header bar.
+    await page.getByTestId('nav-more-btn').click();
     await page.getByTestId('nav-diagnostics').click();
     await page.waitForURL(/\/ui\/diagnostics$/);
     await expect(page.getByTestId('dx-diagnostics-page')).toBeVisible();

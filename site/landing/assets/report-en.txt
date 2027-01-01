@@ -1,0 +1,10 @@
+Load test review
+
+The pool reached its limit at 200 concurrent runs
+The test ran in staging.
+Check connection headroom on the read replica before the next test.
+
+What happens next?
+Bob will tune the database pool by Wednesday.
+Alice will add the retry dashboard by Friday.
+Repeat the load test and compare wait times.

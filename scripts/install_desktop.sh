@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Build and install Yanshi Studio.app into /Applications on macOS.
+# Build and install YanShi.app into /Applications on macOS.
 #
 # Usage:
 #   ./scripts/install_desktop.sh               # Build release .app bundle and install to /Applications
-#   ./scripts/install_desktop.sh --skip-build  # Install existing built Yanshi Studio.app without rebuilding
-#   ./scripts/install_desktop.sh --open        # Launch Yanshi Studio.app after installation
+#   ./scripts/install_desktop.sh --skip-build  # Install existing built YanShi.app without rebuilding
+#   ./scripts/install_desktop.sh --open        # Launch YanShi.app after installation
 #   ./scripts/install_desktop.sh --dest <dir>  # Override destination directory (default: /Applications)
 # ==============================================================================
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 MANIFEST_PATH="${REPO_DIR}/yanshi-desktop/Cargo.toml"
-APP_NAME="Yanshi Studio.app"
+APP_NAME="YanShi.app"
 DEST_DIR="${DEST_DIR:-/Applications}"
 DO_BUILD=1
 OPEN_AFTER=0
@@ -65,10 +65,7 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
 fi
 
 if [[ "$DO_BUILD" -eq 1 ]]; then
-  log "Building Dioxus 0.7 Studio Web UI bundle (yanshi-ui-dx/dist/public)"
-  "${REPO_DIR}/yanshi-ui-dx/scripts/build.sh"
-  ok "Built Dioxus UI bundle"
-  log "Building release macOS bundle (${APP_NAME})"
+  log "Building release macOS bundle (${APP_NAME}) with Dioxus 0.7 Web UI"
   (cd "${REPO_DIR}/yanshi-desktop" && cargo tauri build --bundles app)
   ok "Built ${APP_NAME}"
 fi
@@ -99,15 +96,39 @@ if [[ ! -w "$DEST_DIR" ]]; then
 fi
 
 DEST_APP="${DEST_DIR}/${APP_NAME}"
-STAGING_APP="${DEST_DIR}/.YanshiStudio.staging.$$.app"
+LEGACY_APP="${DEST_DIR}/Yanshi Studio.app"
+verify_identity() {
+  local plist="$1/Contents/Info.plist"
+  if [[ -L "$1" || ! -f "$plist" ]] ||
+     [[ "$(plutil -extract CFBundleIdentifier raw "$plist")" != io.yanshi.studio ]] ||
+     [[ "$(plutil -extract CFBundleExecutable raw "$plist")" != yanshi-studio ]]; then
+    err "Unexpected bundle identity: $1"
+    exit 1
+  fi
+}
+
+STAGE="$(mktemp -d "$DEST_DIR/.YanShi-stage.XXXXXXXX")"
+STAGING_APP="$STAGE/$APP_NAME"
+BACKUP=""
 cleanup_staging() {
-  rm -rf "$STAGING_APP"
+  if [[ -n "$BACKUP" && ! -e "$DEST_APP" ]]; then
+    for original in "$DEST_APP" "$LEGACY_APP"; do
+      if [[ -d "$BACKUP/${original##*/}" && ! -e "$original" ]]; then
+        mv "$BACKUP/${original##*/}" "$original" || err "Recover previous app from $BACKUP"
+      fi
+    done
+  fi
+  rm -rf "$STAGE"
 }
 trap cleanup_staging EXIT
 
 log "Staging ${APP_NAME} into ${DEST_DIR}"
 ditto "$SRC_APP" "$STAGING_APP"
-xattr -dr com.apple.quarantine "$STAGING_APP" 2>/dev/null || true
+verify_identity "$STAGING_APP"
+if [[ "$(plutil -extract CFBundleName raw "$STAGING_APP/Contents/Info.plist")" != YanShi ]]; then
+  err "Rebuild the bundle with productName YanShi."
+  exit 1
+fi
 
 INNER_BIN="${STAGING_APP}/Contents/MacOS/yanshi-studio"
 if [[ ! -x "$INNER_BIN" ]]; then
@@ -117,21 +138,29 @@ fi
 "$INNER_BIN" --help >/dev/null
 ok "Verified staged Mach-O binary (${INNER_BIN})"
 
-if pgrep -x "yanshi-studio" >/dev/null 2>&1; then
-  log "Stopping running Yanshi Studio instance before swap"
-  osascript -e 'tell application "Yanshi Studio" to quit' >/dev/null 2>&1 || true
-  for _ in {1..15}; do
-    pgrep -x "yanshi-studio" >/dev/null 2>&1 || break
-    sleep 0.2
-  done
-  pkill -x "yanshi-studio" >/dev/null 2>&1 || true
-fi
+for original in "$DEST_APP" "$LEGACY_APP"; do
+  if [[ -e "$original" || -L "$original" ]]; then
+    verify_identity "$original"
+    if pgrep -x yanshi-studio >/dev/null; then
+      err "Finish active runs and quit YanShi before upgrading."
+      exit 1
+    fi
+  fi
+done
 
-rm -rf "$DEST_APP"
+for original in "$DEST_APP" "$LEGACY_APP"; do
+  if [[ -d "$original" ]]; then
+    if [[ -z "$BACKUP" ]]; then
+      BACKUP="$(mktemp -d "$DEST_DIR/.YanShi-backup.XXXXXXXX")"
+      log "Keeping previous app in $BACKUP"
+    fi
+    mv "$original" "$BACKUP/"
+  fi
+done
 mv "$STAGING_APP" "$DEST_APP"
 
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
-if [[ -x "$LSREGISTER" ]]; then
+if [[ "$DEST_DIR" == /Applications && -x "$LSREGISTER" ]]; then
   "$LSREGISTER" -f "$DEST_APP" >/dev/null 2>&1 || true
 fi
 

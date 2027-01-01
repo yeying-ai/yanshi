@@ -19,7 +19,7 @@ test.describe('Harness Mode (Dioxus 0.7) — /ui/harness/sessions', () => {
     await page.getByTestId('harness-new-profile').selectOption('local');
     await page.getByTestId('harness-new-runtime').selectOption('react');
     await page.getByTestId('harness-new-model').fill(process.env.E2E_MOCK_MODEL ?? 'e2e-mock');
-    await page.getByTestId('harness-new-workspace').fill('/tmp');
+    await page.getByTestId('harness-new-workspace').fill(process.env.E2E_HARNESS_ROOT ?? '/tmp');
     await page.getByTestId('harness-new-prompt').fill('Reply with a one-word answer.');
 
     await page.getByTestId('harness-new-submit').click();

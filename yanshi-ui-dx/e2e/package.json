@@ -2,7 +2,7 @@
   "name": "yanshi-ui-dx-e2e",
   "version": "0.1.0",
   "private": true,
-  "description": "Playwright browser E2E suite for the Dioxus 0.7 Yanshi Studio frontend",
+  "description": "Playwright browser E2E suite for the Dioxus 0.7 YanShi frontend",
   "scripts": {
     "e2e": "playwright test",
     "e2e:headed": "playwright test --headed"

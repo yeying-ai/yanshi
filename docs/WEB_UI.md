@@ -1,4 +1,4 @@
-# Yanshi Studio & Web UI (`yanshi-ui-dx` + `yanshi-desktop`)
+# YanShi & Web UI (`yanshi-ui-dx` + `yanshi-desktop`)
 
 `yanshi-ui-dx/` is Yanshi's cross-platform visual workflow studio, one-click
 deliverable runner, Notebook workspace, and run/Harness console — built purely
@@ -11,7 +11,7 @@ two deployment modes:
    `/usr/share/yanshi/ui` in Docker images) and served by `yanshi-server`
    (`yanshi-server/src/ui.rs`), requiring zero Node.js runtime or build chain in
    production.
-2. **Standalone Desktop App (`Yanshi Studio` via Tauri v2)** — packaged by
+2. **Standalone Desktop App (`YanShi` via Tauri v2)** — packaged by
    [`yanshi-desktop/`](../yanshi-desktop/) with an in-process loopback engine
    (`local_engine.rs`) that executes workflows directly against `yanshi-config` +
    `yanshi-core` with **zero PostgreSQL dependency**.
@@ -19,6 +19,41 @@ two deployment modes:
 ---
 
 ## Surfaces
+
+The desktop opens `/ui/notebooks`. Its home button returns there too. The gateway
+keeps its root redirect to `/ui/studio`. Existing Studio links with `preset` or
+`run` still open the debugger. The main navigation offers notebooks, workflow
+editing and run history. **设置与工具** contains model setup, connection and
+appearance settings, the template runner, Harness and diagnostics.
+
+### Working in a notebook
+
+1. Choose **新建或导入笔记本**. Add a document, a URL, text or a recording.
+   Text ingestion, passage reading and keyword search work without a model.
+   Use **笔记本选项** for connection credentials, the budget, pane layout,
+   export and deletion.
+2. Select ready sources under **资料来源**. Ask a question in **资料问答** and
+   open a citation to check the passage. If the server has no default model,
+   select one or open model settings from the prompt and retry.
+3. Under **制作成品**, click a format to run it directly, check several formats,
+   or enter a goal and request a suggested combination. Changing the source
+   selection invalidates the previous suggestion.
+4. **编辑工作流** shows the selected sources feeding independent outputs. Edit
+   each output's parameters and confirm once. The notebook submits
+   `generate-batch` with the source IDs, model and budget and collects the
+   resulting files. Closing without running discards the edits. To author
+   arbitrary dependencies and debug a DAG, use **工作流编排**.
+5. Follow each job in **制作进度**. The UI checks status independently of the
+   progress stream, then fetches the new files. A retry submits only that
+   output using the current source selection, model and budget.
+
+The following screenshots use a test notebook and the local Mock provider.
+
+![A selected report, its cited answer and a quiz in a YanShi notebook](assets/notebook-workspace.png)
+
+![The same report feeding two independently editable outputs](assets/notebook-workflow.png)
+
+### Route reference
 
 | Route | Mode | Purpose |
 | --- | --- | --- |
@@ -71,7 +106,7 @@ preserving query strings.
 
 ---
 
-## 2. Desktop App (`Yanshi Studio` — Tauri v2)
+## 2. Desktop App (`YanShi` — Tauri v2)
 
 [`yanshi-desktop/`](../yanshi-desktop/) embeds a local Axum loopback server
 (`local_engine.rs`) inside the native desktop process so users can run and debug
@@ -89,11 +124,18 @@ workflows offline without installing PostgreSQL:
   `question.answered` SSE progress events, and serves `/v1/runs/{id}/questions`
   so interactive workflows like `backend_project_planner.yml` work identically
   offline.
-- **Switchable Gateway Target**: the header "Gateway Connection" dialog lets
+- **Switchable Gateway Target**: the **设置与工具** dialog lets
   you switch between the built-in local engine and any remote `yanshi-server`
   cluster at runtime.
 
 ### Build & Install on macOS
+
+Finish active work and quit the old app before upgrading. The installer checks
+the bundle ID and executable, then keeps the previous package in the printed
+`.YanShi-backup.*` directory next to `YanShi.app`. To roll back, quit the new
+app, move it aside, and move the saved app back. Both versions use
+`io.yanshi.studio`, `yanshi-studio` and the same `~/.yanshi/studio-runs` data.
+Use `--dest "$(mktemp -d)"` to stage a separate test installation.
 
 ```bash
 # Development mode (zero-Postgres desktop shell)
@@ -103,7 +145,7 @@ cd yanshi-desktop && cargo tauri dev
 # Zero-Postgres local web mode in browser
 cargo run --manifest-path yanshi-desktop/Cargo.toml -- --web 127.0.0.1:18080
 
-# Build release Yanshi Studio.app and install into /Applications
+# Build release YanShi.app and install into /Applications
 ./scripts/install_desktop.sh --open
 
 # Re-stage an existing release build into /Applications without recompiling
