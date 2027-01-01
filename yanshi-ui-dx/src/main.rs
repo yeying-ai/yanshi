@@ -526,6 +526,7 @@ fn App() -> Element {
           },
           AppRoute::Notebooks { notebook_id } => rsx! {
             NotebookWorkspacePage {
+              on_model_settings: move |_| model_drawer_open.set(true),
               initial_notebook_id: notebook_id,
               api_token: api_token(),
               on_token_change: move |v: String| api_token.set(v),

@@ -34,9 +34,9 @@ use crate::notebook_api::{
   generate_notebook, generate_notebook_batch, get_chunk, get_notebook_detail, get_run_status,
   get_source_chunks, import_notebook_bundle, is_run_terminal, list_notebook_artifacts,
   list_notebook_messages, list_notebooks, merge_run_files, notebook_artifact_to_media_item,
-  parse_cost_limit_usd_draft, patch_notebook_source, plan_notebook, rename_notebook,
-  resolve_scoped_source_ids, retry_notebook_source, run_status_label, search_notebook,
-  source_status_label,
+  notebook_failure, parse_cost_limit_usd_draft, patch_notebook_source, plan_notebook,
+  rename_notebook, resolve_scoped_source_ids, retry_notebook_source, run_status_label,
+  search_notebook, source_status_label,
 };
 
 const NB_TENANT_STORAGE_KEY: &str = "yanshi.ui.tenantId";
@@ -207,6 +207,7 @@ fn render_studio_icon(kind: &str) -> Element {
 #[component]
 pub fn NotebookWorkspacePage(
   initial_notebook_id: Option<String>,
+  on_model_settings: EventHandler<()>,
   api_token: String,
   on_token_change: EventHandler<String>,
   models: Vec<ModelConfigItem>,
@@ -335,7 +336,10 @@ pub fn NotebookWorkspacePage(
             selected_notebook_id.set(next_sel);
           }
         }
-        Err(err) => error_banner.set(Some(format!("读取笔记本列表失败：{err}"))),
+        Err(err) => error_banner.set(Some(format!(
+          "读取笔记本列表失败：{}",
+          notebook_failure(&err)
+        ))),
       }
       loading_list.set(false);
     });
@@ -388,7 +392,10 @@ pub fn NotebookWorkspacePage(
           Err(err) => {
             active_notebook.set(None);
             sources.set(Vec::new());
-            error_banner.set(Some(format!("读取笔记本详情失败：{err}")));
+            error_banner.set(Some(format!(
+              "读取笔记本详情失败：{}",
+              notebook_failure(&err)
+            )));
             return;
           }
         }
@@ -492,7 +499,10 @@ pub fn NotebookWorkspacePage(
           inspected_chunk.set(Some(chunk));
           chunk_dialog_open.set(true);
         }
-        Err(err) => error_banner.set(Some(format!("查询分块 {cid} 失败：{err}"))),
+        Err(err) => error_banner.set(Some(format!(
+          "查询分块 {cid} 失败：{}",
+          notebook_failure(&err)
+        ))),
       }
     });
   });
@@ -617,7 +627,11 @@ pub fn NotebookWorkspacePage(
             .find(|item| item.run_id == run_id)
           {
             item.status = status.clone();
-            item.failure = failure;
+            if status == "failed" {
+              let message = notebook_failure(failure.as_deref().unwrap_or_default());
+              item.failure = Some(message.into());
+              error_banner.set(Some(message.into()));
+            }
           }
           if is_run_terminal(&status) {
             progress.cancel();
@@ -726,7 +740,7 @@ pub fn NotebookWorkspacePage(
               );
             }
           }
-          Err(err) => error_banner.set(Some(format!("生成失败：{err}"))),
+          Err(err) => error_banner.set(Some(format!("生成失败：{}", notebook_failure(&err)))),
         }
       });
     })
@@ -877,7 +891,7 @@ pub fn NotebookWorkspacePage(
                         on_navigate.call(format!("/ui/notebooks/{}", encode_uri_component(&id)));
                         notice_banner.set(Some(format!("已创建笔记本「{t}」，请添加资料来源。")));
                       }
-                      Err(err) => error_banner.set(Some(format!("创建笔记本失败：{err}"))),
+                      Err(err) => error_banner.set(Some(format!("创建笔记本失败：{}", notebook_failure(&err)))),
                     }
                     create_nb_busy.set(false);
                   });
@@ -932,7 +946,7 @@ pub fn NotebookWorkspacePage(
                             renaming_nb.set(false);
                             notice_banner.set(Some(format!("已将笔记本重命名为「{new_title}」。")));
                           }
-                          Err(err) => error_banner.set(Some(format!("重命名失败：{err}"))),
+                          Err(err) => error_banner.set(Some(format!("重命名失败：{}", notebook_failure(&err)))),
                         }
                         rename_nb_busy.set(false);
                       });
@@ -995,7 +1009,7 @@ pub fn NotebookWorkspacePage(
                           Err(err) => error_banner.set(Some(err.to_string())),
                         }
                       }
-                      Err(err) => error_banner.set(Some(format!("导出笔记本失败：{err}"))),
+                      Err(err) => error_banner.set(Some(format!("导出笔记本失败：{}", notebook_failure(&err)))),
                     }
                     export_busy.set(false);
                   });
@@ -1035,7 +1049,7 @@ pub fn NotebookWorkspacePage(
                           notice_banner.set(Some(format!("已导出研究简报「{fname}」。")));
                         }
                       }
-                      Err(err) => error_banner.set(Some(format!("导出简报失败：{err}"))),
+                      Err(err) => error_banner.set(Some(format!("导出简报失败：{}", notebook_failure(&err)))),
                     }
                     export_busy.set(false);
                   });
@@ -1064,7 +1078,7 @@ pub fn NotebookWorkspacePage(
                     let path = format!("/v1/notebooks/{}/artifacts.zip", encode_uri_component(&nb_id));
                     match download_authenticated_resource(&path, &tok, &ten, &fname).await {
                       Ok(()) => notice_banner.set(Some(format!("已打包下载全部成品与 BRIEFING.md（{fname}）。"))),
-                      Err(err) => error_banner.set(Some(format!("打包下载成品失败：{err}"))),
+                      Err(err) => error_banner.set(Some(format!("打包下载成品失败：{}", notebook_failure(&err)))),
                     }
                     zip_busy.set(false);
                   });
@@ -1124,7 +1138,7 @@ pub fn NotebookWorkspacePage(
                                 deliv
                               )));
                             }
-                            Err(err) => error_banner.set(Some(format!("导入笔记本失败：{err}"))),
+                            Err(err) => error_banner.set(Some(format!("导入笔记本失败：{}", notebook_failure(&err)))),
                           },
                           Err(_) => error_banner.set(Some(format!("文件「{fname}」不是合法的 JSON 笔记本包。"))),
                         }
@@ -1179,7 +1193,7 @@ pub fn NotebookWorkspacePage(
               },
               ComboboxInput {
                 value: model_query(),
-                placeholder: "模型覆盖（默认后端）".to_string(),
+                placeholder: "模型 · 使用默认设置".to_string(),
                 class: "h-8 py-1 text-xs".to_string(),
                 "data-testid": "nb-model-input",
                 on_value_change: move |v: String| {
@@ -1248,7 +1262,21 @@ pub fn NotebookWorkspacePage(
           Alert { variant: AlertVariant::Destructive,
             AlertDescription {
               div { class: "flex items-center justify-between gap-2 text-xs",
-                span { "{err}" }
+                span { class: "flex-1", "{err}" }
+                if err.contains("模型") || err.contains("密钥") {
+                  Button {
+                    variant: ButtonVariant::Outline, size: ButtonSize::Sm,
+                    "data-testid": "nb-choose-model",
+                    onclick: move |_| model_combo_open.set(true),
+                    "选择模型"
+                  }
+                  Button {
+                    variant: ButtonVariant::Outline, size: ButtonSize::Sm,
+                    "data-testid": "nb-model-settings",
+                    onclick: move |_| on_model_settings.call(()),
+                    "模型设置"
+                  }
+                }
                 Button {
                   variant: ButtonVariant::Ghost,
                   size: ButtonSize::Sm,
@@ -1504,7 +1532,7 @@ pub fn NotebookWorkspacePage(
                                         "来源「{created_title}」已提交后台分块与索引构建。"
                                       )));
                                     }
-                                    Err(err) => error_banner.set(Some(format!("添加来源失败：{err}"))),
+                                    Err(err) => error_banner.set(Some(format!("添加来源失败：{}", notebook_failure(&err)))),
                                   },
                                   Err(err) => error_banner.set(Some(err)),
                                 }
@@ -1621,7 +1649,7 @@ pub fn NotebookWorkspacePage(
                                     }
                                   }
                                   if let Some(err_txt) = src.error.as_deref().filter(|e| !e.is_empty()) {
-                                    p { class: "text-[11px] text-destructive break-all", "{err_txt}" }
+                                    p { class: "text-[11px] text-destructive break-all", {notebook_failure(err_txt)} }
                                   }
                                 }
                               }
@@ -1652,7 +1680,7 @@ pub fn NotebookWorkspacePage(
                                               notice_banner.set(Some(format!("来源「{}」尚无就绪文本分块。", s.title)));
                                             }
                                           }
-                                          Err(err) => error_banner.set(Some(format!("读取来源分块失败：{err}"))),
+                                          Err(err) => error_banner.set(Some(format!("读取来源分块失败：{}", notebook_failure(&err)))),
                                         }
                                         browse_source_busy_id.set(None);
                                       });
@@ -1726,7 +1754,7 @@ pub fn NotebookWorkspacePage(
                                             sources.set(list);
                                             notice_banner.set(Some(format!("已重新提交「{title}」抓取与分块。")));
                                           }
-                                          Err(err) => error_banner.set(Some(format!("重试入库失败：{err}"))),
+                                          Err(err) => error_banner.set(Some(format!("重试入库失败：{}", notebook_failure(&err)))),
                                         }
                                         retrying_source_id.set(None);
                                       });
@@ -1757,7 +1785,7 @@ pub fn NotebookWorkspacePage(
                                           excluded_source_ids.set(ex);
                                           notice_banner.set(Some(format!("已移除来源「{}」。", s.title)));
                                         }
-                                        Err(err) => error_banner.set(Some(format!("移除来源失败：{err}"))),
+                                        Err(err) => error_banner.set(Some(format!("移除来源失败：{}", notebook_failure(&err)))),
                                       }
                                       deleting_source_id.set(None);
                                     });
@@ -1815,7 +1843,7 @@ pub fn NotebookWorkspacePage(
                           spawn(async move {
                             match search_notebook(&nb_id, &q, 6, scope.as_deref(), &ten, &tok).await {
                               Ok(hits) => search_hits.set(Some(hits)),
-                              Err(err) => error_banner.set(Some(format!("BM25 检索失败：{err}"))),
+                              Err(err) => error_banner.set(Some(format!("BM25 检索失败：{}", notebook_failure(&err)))),
                             }
                             search_busy.set(false);
                           });
@@ -1947,7 +1975,7 @@ pub fn NotebookWorkspacePage(
                               ask_thread.set(Vec::new());
                               notice_banner.set(Some("已清空当前笔记本问答记录。".to_string()));
                             }
-                            Err(err) => error_banner.set(Some(format!("清空对话失败：{err}"))),
+                            Err(err) => error_banner.set(Some(format!("清空对话失败：{}", notebook_failure(&err)))),
                           }
                           clear_ask_busy.set(false);
                         });
@@ -2066,7 +2094,7 @@ pub fn NotebookWorkspacePage(
                                         sources.set(list);
                                         notice_banner.set(Some(format!("已将回答保存为笔记来源「{t}」。")));
                                       }
-                                      Err(err) => error_banner.set(Some(format!("保存问答为笔记失败：{err}"))),
+                                      Err(err) => error_banner.set(Some(format!("保存问答为笔记失败：{}", notebook_failure(&err)))),
                                     }
                                     save_ask_busy.set(false);
                                   });
@@ -2141,7 +2169,7 @@ pub fn NotebookWorkspacePage(
                               ask_thread.set(thread);
                               ask_draft.set(String::new());
                             }
-                            Err(err) => error_banner.set(Some(format!("笔记本问答失败：{err}"))),
+                            Err(err) => error_banner.set(Some(format!("笔记本问答失败：{}", notebook_failure(&err)))),
                           }
                           ask_busy.set(false);
                         });
@@ -2466,7 +2494,7 @@ pub fn NotebookWorkspacePage(
                           spawn(async move {
                             match plan_notebook(&nb_id, &body, &ten, &tok).await {
                               Ok(plan) => studio_plan.set(Some(plan)),
-                              Err(err) => error_banner.set(Some(format!("AI Studio 规划失败：{err}"))),
+                              Err(err) => error_banner.set(Some(format!("规划失败：{}", notebook_failure(&err)))),
                             }
                             plan_busy.set(false);
                           });
@@ -2589,7 +2617,7 @@ pub fn NotebookWorkspacePage(
                             spawn(async move {
                               match list_notebook_artifacts(&nb_id, &ten, &tok).await {
                                 Ok(list) => artifacts.set(list),
-                                Err(err) => error_banner.set(Some(format!("刷新画廊失败：{err}"))),
+                                Err(err) => error_banner.set(Some(format!("刷新画廊失败：{}", notebook_failure(&err)))),
                               }
                             });
                           }
@@ -2646,7 +2674,7 @@ pub fn NotebookWorkspacePage(
                                           artifacts.set(list);
                                           notice_banner.set(Some(format!("已从笔记本移除成品「{}」。", a.name)));
                                         }
-                                        Err(err) => error_banner.set(Some(format!("移除成品失败：{err}"))),
+                                        Err(err) => error_banner.set(Some(format!("移除成品失败：{}", notebook_failure(&err)))),
                                       }
                                       deleting_artifact_id.set(None);
                                     });
@@ -2839,7 +2867,7 @@ pub fn NotebookWorkspacePage(
                           format!("已将来源重命名为「{utitle}」。")
                         }));
                       }
-                      Err(err) => error_banner.set(Some(format!("更新来源失败：{err}"))),
+                      Err(err) => error_banner.set(Some(format!("更新来源失败：{}", notebook_failure(&err)))),
                     }
                     edit_source_busy.set(false);
                   });
@@ -3056,7 +3084,7 @@ pub fn NotebookWorkspacePage(
                         }
                         notice_banner.set(Some(format!("已删除笔记本「{title}」。")));
                       }
-                      Err(err) => error_banner.set(Some(format!("删除笔记本失败：{err}"))),
+                      Err(err) => error_banner.set(Some(format!("删除笔记本失败：{}", notebook_failure(&err)))),
                     }
                     delete_nb_busy.set(false);
                   });

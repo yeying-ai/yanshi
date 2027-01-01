@@ -561,6 +561,34 @@ pub fn source_status_label(status: &str) -> &str {
   }
 }
 
+// Provider errors may contain headers or request bodies. Never echo them.
+pub fn notebook_failure(raw: &str) -> &'static str {
+  let text = raw.to_ascii_lowercase();
+  if text.contains("yanshi_generate_model")
+    || text.contains("unknown model")
+    || text.contains("model not found")
+  {
+    "请先选择模型，再重试。未配置时仍可添加资料和搜索原文。"
+  } else if ["api key", "api_key", "apikey", "missing key", "密钥"]
+    .iter()
+    .any(|key| text.contains(key))
+  {
+    "请在模型设置中检查服务商密钥，保存后重试。"
+  } else if text.contains("http 401") || text.contains("http 403") {
+    "连接未获授权，请检查访问令牌和权限。"
+  } else if text.contains("cost_limit") || text.contains("budget") {
+    "请核对本次制作的预算上限。"
+  } else if text.contains("ffmpeg") || text.contains("tts") {
+    "请检查语音模型和本机音视频工具。"
+  } else if text.contains("429") {
+    "请求过于频繁，请稍后重试。"
+  } else if text.contains("http 400") || text.contains("http 422") {
+    "请求未通过校验，请检查所选资料和参数。"
+  } else {
+    "服务未能完成请求，请检查连接或稍后重试。"
+  }
+}
+
 pub fn run_status_label(status: &str) -> &'static str {
   match status {
     "queued" | "pending" => "排队中",
@@ -1433,6 +1461,24 @@ pub async fn get_run_status(
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn notebook_guidance_distinguishes_configuration_from_service_failures() {
+    for (raw, hint) in [
+      (
+        "HTTP 400: set `model`, or YANSHI_GENERATE_MODEL on the gateway",
+        "选择模型",
+      ),
+      ("provider api_key missing SECRET", "密钥"),
+      ("HTTP 401: Bearer SECRET", "连接"),
+      ("HTTP 500: {\"error\":\"SECRET\"}", "服务"),
+    ] {
+      let message = notebook_failure(raw);
+      assert!(message.contains(hint));
+      assert!(!message.contains("SECRET"));
+      assert!(!message.contains("HTTP"));
+    }
+  }
 
   #[test]
   fn parallel_completions_merge_only_their_own_files_once() {
