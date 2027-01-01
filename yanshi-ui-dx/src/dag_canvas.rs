@@ -340,7 +340,7 @@ pub fn WorkflowGraphCanvas(
   selected_node_id: Option<String>,
   #[props(default)] editable: bool,
   on_select_node: EventHandler<String>,
-  on_toggle_breakpoint: EventHandler<String>,
+  #[props(default)] on_toggle_breakpoint: Option<EventHandler<String>>,
   #[props(default)] on_add_node: Option<EventHandler<(String, Option<String>)>>,
   #[props(default)] on_connect_nodes: Option<EventHandler<(String, String)>>,
   #[props(default)] on_disconnect_edge: Option<EventHandler<(String, String)>>,
@@ -1009,23 +1009,25 @@ pub fn WorkflowGraphCanvas(
                       "{node.node_type}{style.label_suffix}"
                     }
                   }
-                  button {
-                    r#type: "button",
-                    "data-testid": "bp-toggle-{node.id}",
-                    "aria-pressed": has_bp.to_string(),
-                    title: if has_bp { "已设执行前断点（点击移除）" } else { "点击设置执行前断点" },
-                    class: if has_bp {
-                      "w-4 h-4 rounded-full border border-rose-600 bg-rose-500 flex items-center justify-center shrink-0 cursor-pointer"
-                    } else {
-                      "w-4 h-4 rounded-full border border-border bg-muted/60 hover:border-rose-400 flex items-center justify-center shrink-0 cursor-pointer"
-                    },
-                    onmousedown: move |ev| ev.stop_propagation(),
-                    onclick: move |ev| {
-                      ev.stop_propagation();
-                      on_toggle_breakpoint.call(nid_bp.clone());
-                    },
-                    span {
-                      class: if has_bp { "w-1.5 h-1.5 rounded-full bg-white" } else { "w-1.5 h-1.5 rounded-full bg-muted-foreground/40" }
+                  if let Some(toggle) = on_toggle_breakpoint {
+                    button {
+                      r#type: "button",
+                      "data-testid": "bp-toggle-{node.id}",
+                      "aria-pressed": has_bp.to_string(),
+                      title: if has_bp { "已设执行前断点（点击移除）" } else { "点击设置执行前断点" },
+                      class: if has_bp {
+                        "w-4 h-4 rounded-full border border-rose-600 bg-rose-500 flex items-center justify-center shrink-0 cursor-pointer"
+                      } else {
+                        "w-4 h-4 rounded-full border border-border bg-muted/60 hover:border-rose-400 flex items-center justify-center shrink-0 cursor-pointer"
+                      },
+                      onmousedown: move |ev| ev.stop_propagation(),
+                      onclick: move |ev| {
+                        ev.stop_propagation();
+                        toggle.call(nid_bp.clone());
+                      },
+                      span {
+                        class: if has_bp { "w-1.5 h-1.5 rounded-full bg-white" } else { "w-1.5 h-1.5 rounded-full bg-muted-foreground/40" }
+                      }
                     }
                   }
                 }

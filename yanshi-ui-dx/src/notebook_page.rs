@@ -19,25 +19,27 @@ use crate::api::{
   encode_uri_component, read_input_file_bytes, read_storage, sleep_ms, stream_sse,
   trigger_text_download, write_storage,
 };
+use crate::dag_canvas::WorkflowGraphCanvas;
 use crate::deliverable_viewer::{
   AuthorizedMedia, NotebookDeliverableCitationBar, NotebookDeliverableViewer,
   has_exclusive_deliverable_view,
 };
 use crate::notebook_api::{
-  MAX_STUDIO_BATCH_ITEMS, Notebook, NotebookArtifact, NotebookAskResponse, NotebookChunk,
-  NotebookDeliverable, NotebookPlanResponse, NotebookPlannedItem, NotebookSearchHit,
+  GeneratorDraftMap, MAX_STUDIO_BATCH_ITEMS, Notebook, NotebookArtifact, NotebookAskResponse,
+  NotebookChunk, NotebookDeliverable, NotebookPlanResponse, NotebookPlannedItem, NotebookSearchHit,
   NotebookSource, ParamFieldKind, REPORT_PRESETS, STUDIO_GENERATORS, StudioGeneratorSpec,
   TrackedGeneratorRun, apply_report_preset, ask_notebook, build_ask_history_payload,
   build_generator_params, build_initial_generator_drafts, clear_notebook_messages, create_notebook,
   create_notebook_source, delete_notebook, delete_notebook_artifact, delete_notebook_source,
-  encode_base64, export_notebook_bundle, find_studio_generator, format_ask_result_as_note_text,
-  generate_notebook, generate_notebook_batch, get_chunk, get_notebook_detail, get_run_status,
-  get_source_chunks, import_notebook_bundle, is_run_terminal, list_notebook_artifacts,
-  list_notebook_messages, list_notebooks, merge_run_files, notebook_artifact_to_media_item,
-  notebook_failure, parse_cost_limit_usd_draft, patch_notebook_source, plan_notebook,
-  rename_notebook, resolve_scoped_source_ids, retry_notebook_source, run_status_label,
-  search_notebook, source_status_label,
+  edited_outputs, encode_base64, export_notebook_bundle, find_studio_generator,
+  format_ask_result_as_note_text, generate_notebook, generate_notebook_batch, get_chunk,
+  get_notebook_detail, get_run_status, get_source_chunks, import_notebook_bundle, is_run_terminal,
+  list_notebook_artifacts, list_notebook_messages, list_notebooks, merge_run_files,
+  notebook_artifact_to_media_item, notebook_failure, parse_cost_limit_usd_draft,
+  patch_notebook_source, plan_notebook, rename_notebook, resolve_scoped_source_ids,
+  retry_notebook_source, run_status_label, search_notebook, source_status_label, workflow_drafts,
 };
+use crate::studio_yaml::{InspectedEdge, InspectedEdgeKind, InspectedNode};
 
 const NB_TENANT_STORAGE_KEY: &str = "yanshi.ui.tenantId";
 const NB_MODEL_STORAGE_KEY: &str = "yanshi.studio.modelOverride";
@@ -294,6 +296,7 @@ pub fn NotebookWorkspacePage(
   // Right pane: Studio Quick-Launch, AI Plan, live runs & Artifacts gallery
   let mut plan_goal_draft = use_signal(String::new);
   let mut plan_busy = use_signal(|| false);
+  let mut editing_outputs = use_signal(Vec::<NotebookPlannedItem>::new);
   let mut plan_revision = use_signal(|| 0u64);
   let mut studio_plan = use_signal(|| None::<NotebookPlanResponse>);
   let mut expanded_kind = use_signal(|| "report".to_string());
@@ -492,6 +495,10 @@ pub fn NotebookWorkspacePage(
     .map(|(_, name)| name.as_str())
     .collect::<Vec<_>>()
     .join("、");
+  let explicit_scope = selected
+    .iter()
+    .map(|(id, _)| id.clone())
+    .collect::<Vec<_>>();
   let context = (
     selected,
     model_name(),
@@ -501,6 +508,7 @@ pub fn NotebookWorkspacePage(
   use_effect(use_reactive((&context,), move |_| {
     let revision = plan_revision.peek().wrapping_add(1);
     plan_revision.set(revision);
+    editing_outputs.set(Vec::new());
     studio_plan.set(None);
     plan_busy.set(false);
   }));
@@ -713,7 +721,7 @@ pub fn NotebookWorkspacePage(
     let tok = api_token.clone();
     let ten = tenant_id();
     let nb_id = selected_notebook_id();
-    let scope = scoped_source_ids.clone();
+    let scope = Some(explicit_scope);
     use_callback(move |(items, batch): (Vec<NotebookPlannedItem>, bool)| {
       if *batch_busy.peek() || generate_busy_kind.peek().is_some() || items.is_empty() {
         return;
@@ -2324,10 +2332,19 @@ pub fn NotebookWorkspacePage(
                 div { class: "flex items-center gap-1.5",
                   if !batch_selected_kinds().is_empty() {
                     Button {
+                      size: ButtonSize::Sm, variant: ButtonVariant::Outline, "data-testid": "edit-selected-workflow",
+                      disabled: batch_busy() || selected_ready_count == 0,
+                      onclick: move |_| match draft_items(batch_selected_kinds()) {
+                        Ok(items) => editing_outputs.set(items),
+                        Err(err) => error_banner.set(Some(err)),
+                      },
+                      "编辑工作流"
+                    }
+                    Button {
                       variant: ButtonVariant::Primary,
                       size: ButtonSize::Sm,
                       class: "h-7 px-2.5 text-xs".to_string(),
-                      disabled: batch_busy(),
+                      disabled: batch_busy() || selected_ready_count == 0,
                       "data-testid": "studio-batch-launch-btn",
                       onclick: move |_| match draft_items(batch_selected_kinds()) {
                         Ok(items) => submit.call((items, true)),
@@ -2438,6 +2455,12 @@ pub fn NotebookWorkspacePage(
                       p { class: "text-xs text-muted-foreground",
                         if cost_limit_draft().trim().is_empty() { "未设预算上限" }
                         else { "预算上限 ${cost_limit_draft()}，各任务均分" }
+                      }
+                      Button {
+                        size: ButtonSize::Sm, variant: ButtonVariant::Outline,
+                        "data-testid": "edit-plan-workflow",
+                        onclick: { let items = plan.items.clone(); move |_| editing_outputs.set(items.clone()) },
+                        "编辑工作流"
                       }
                       if !plan.rationale.is_empty() {
                         p { class: "text-[11px] text-muted-foreground", "{plan.rationale}" }
@@ -2909,6 +2932,18 @@ pub fn NotebookWorkspacePage(
         }
       }
 
+      if !editing_outputs().is_empty() {
+        NotebookWorkflow {
+          items: editing_outputs(), goal: plan_goal_draft(), model: model_name(),
+          source_names: selected_titles.clone(), budget: cost_limit_draft(),
+          on_close: move |_| editing_outputs.set(Vec::new()),
+          on_run: move |items| {
+            editing_outputs.set(Vec::new());
+            submit.call((items, true));
+          }
+        }
+      }
+
       // ── Dialog 4: Studio Generator Config & Report Presets ────────────────
       Dialog {
         open: Some(config_dialog_kind().is_some()),
@@ -2980,78 +3015,7 @@ pub fn NotebookWorkspacePage(
                   }
                 }
 
-                div { class: "space-y-2.5 pt-1",
-                  for field in spec.fields {
-                    {
-                      let fkey = field.key;
-                      let cur_val = param_drafts()
-                        .get(kind)
-                        .and_then(|m| m.get(fkey))
-                        .cloned()
-                        .unwrap_or_else(|| field.default_str.to_string());
-                      match field.kind {
-                        ParamFieldKind::Checkbox => {
-                          let checked = cur_val == "true";
-                          rsx! {
-                            label { key: "{kind}-{fkey}", class: "flex items-center gap-2 text-xs cursor-pointer",
-                              Checkbox {
-                                checked,
-                                on_checked_change: move |next: bool| {
-                                  let mut drafts = param_drafts();
-                                  drafts
-                                    .entry(kind.to_string())
-                                    .or_default()
-                                    .insert(fkey.to_string(), if next { "true" } else { "false" }.to_string());
-                                  param_drafts.set(drafts);
-                                },
-                              }
-                              span { "{field.label}" }
-                            }
-                          }
-                        }
-                        ParamFieldKind::Number { min, max } => rsx! {
-                          div { key: "{kind}-{fkey}", class: "space-y-1",
-                            Label { class: "text-xs".to_string(), "{field.label}" }
-                            Input {
-                              r#type: "number",
-                              min: "{min}",
-                              max: "{max}",
-                              value: cur_val,
-                              class: "h-8 text-xs".to_string(),
-                              "data-testid": "generator-{kind}-field-{fkey}",
-                              on_value_change: move |v: String| {
-                                let mut drafts = param_drafts();
-                                drafts
-                                  .entry(kind.to_string())
-                                  .or_default()
-                                  .insert(fkey.to_string(), v);
-                                param_drafts.set(drafts);
-                              },
-                            }
-                          }
-                        },
-                        ParamFieldKind::Text => rsx! {
-                          div { key: "{kind}-{fkey}", class: "space-y-1",
-                            Label { class: "text-xs".to_string(), "{field.label}" }
-                            Input {
-                              value: cur_val,
-                              class: "h-8 text-xs".to_string(),
-                              "data-testid": "generator-{kind}-field-{fkey}",
-                              on_value_change: move |v: String| {
-                                let mut drafts = param_drafts();
-                                drafts
-                                  .entry(kind.to_string())
-                                  .or_default()
-                                  .insert(fkey.to_string(), v);
-                                param_drafts.set(drafts);
-                              },
-                            }
-                          }
-                        },
-                      }
-                    }
-                  }
-                }
+                {generator_fields(spec, param_drafts)}
 
                 div { class: "flex justify-end gap-2 pt-2",
                   DialogClose { "保存关闭" }
@@ -3122,6 +3086,191 @@ pub fn NotebookWorkspacePage(
               },
               if delete_nb_busy() { "删除中…" } else { "确认删除" }
             }
+          }
+        }
+      }
+    }
+  }
+}
+
+fn generator_fields(
+  spec: &'static StudioGeneratorSpec,
+  mut param_drafts: Signal<GeneratorDraftMap>,
+) -> Element {
+  let kind = spec.kind;
+  rsx! {
+  div { class: "space-y-2.5 pt-1",
+    for field in spec.fields {
+      {
+        let fkey = field.key;
+        let cur_val = param_drafts()
+          .get(kind)
+          .and_then(|m| m.get(fkey))
+          .cloned()
+          .unwrap_or_else(|| field.default_str.to_string());
+        match field.kind {
+          ParamFieldKind::Checkbox => {
+            let checked = cur_val == "true";
+            rsx! {
+              label { key: "{kind}-{fkey}", class: "flex items-center gap-2 text-xs cursor-pointer",
+                Checkbox {
+                  checked,
+                  on_checked_change: move |next: bool| {
+                    let mut drafts = param_drafts();
+                    drafts
+                      .entry(kind.to_string())
+                      .or_default()
+                      .insert(fkey.to_string(), if next { "true" } else { "false" }.to_string());
+                    param_drafts.set(drafts);
+                  },
+                }
+                span { "{field.label}" }
+              }
+            }
+          }
+          ParamFieldKind::Number { min, max } => rsx! {
+            div { key: "{kind}-{fkey}", class: "space-y-1",
+              Label { class: "text-xs".to_string(), "{field.label}" }
+              Input {
+                r#type: "number",
+                min: "{min}",
+                max: "{max}",
+                value: cur_val,
+                class: "h-8 text-xs".to_string(),
+                "data-testid": "generator-{kind}-field-{fkey}",
+                on_value_change: move |v: String| {
+                  let mut drafts = param_drafts();
+                  drafts
+                    .entry(kind.to_string())
+                    .or_default()
+                    .insert(fkey.to_string(), v);
+                  param_drafts.set(drafts);
+                },
+              }
+            }
+          },
+          ParamFieldKind::Text => rsx! {
+            div { key: "{kind}-{fkey}", class: "space-y-1",
+              Label { class: "text-xs".to_string(), "{field.label}" }
+              Input {
+                value: cur_val,
+                class: "h-8 text-xs".to_string(),
+                "data-testid": "generator-{kind}-field-{fkey}",
+                on_value_change: move |v: String| {
+                  let mut drafts = param_drafts();
+                  drafts
+                    .entry(kind.to_string())
+                    .or_default()
+                    .insert(fkey.to_string(), v);
+                  param_drafts.set(drafts);
+                },
+              }
+            }
+          },
+        }
+      }
+    }
+  }
+    }
+}
+
+#[component]
+fn NotebookWorkflow(
+  items: Vec<NotebookPlannedItem>,
+  goal: String,
+  source_names: String,
+  model: String,
+  budget: String,
+  on_close: EventHandler<()>,
+  on_run: EventHandler<Vec<NotebookPlannedItem>>,
+) -> Element {
+  let drafts = use_signal(|| workflow_drafts(&items));
+  let mut error = use_signal(String::new);
+  let names: Vec<_> = items
+    .iter()
+    .map(|item| {
+      find_studio_generator(&item.kind)
+        .map(|spec| spec.short_title)
+        .unwrap_or(&item.kind)
+        .to_string()
+    })
+    .collect();
+  let mut selected = use_signal(|| names.first().cloned().unwrap_or_default());
+  let root = "所选资料".to_string();
+  let mut nodes = vec![InspectedNode {
+    id: root.clone(),
+    node_type: "输入".into(),
+    ..Default::default()
+  }];
+  let mut edges = Vec::new();
+  for (item, name) in items.iter().zip(&names) {
+    nodes.push(InspectedNode {
+      id: name.clone(),
+      node_type: item.kind.clone(),
+      level: 1,
+      dependencies: vec![root.clone()],
+      ..Default::default()
+    });
+    edges.push(InspectedEdge {
+      from: root.clone(),
+      to: name.clone(),
+      kind: InspectedEdgeKind::InputMapping,
+      label: None,
+    });
+  }
+  let current = names
+    .iter()
+    .position(|name| name == &selected())
+    .and_then(|index| find_studio_generator(&items[index].kind));
+  let order = nodes.iter().map(|node| node.id.clone()).collect::<Vec<_>>();
+  rsx! {
+    Dialog { open: Some(true), on_open_change: move |open| if !open { on_close.call(()) },
+      DialogOverlay {}
+      DialogContent { class: "w-[92vw] max-w-[1100px] sm:max-w-[1100px] h-[85vh] flex flex-col gap-3".to_string(), "data-testid": "notebook-workflow",
+        DialogTitle { "编辑工作流" }
+        DialogDescription {
+          if !goal.is_empty() { "{goal} · " }
+          "各格式独立制作，共用勾选的资料，完成后自动保存到本笔记本。"
+        }
+        div { class: "grid grid-cols-[minmax(0,1fr)_17rem] min-h-0 flex-1 gap-3",
+          div { class: "rounded-lg border overflow-hidden",
+            WorkflowGraphCanvas {
+              nodes, edges, levels: vec![vec![root], names.clone()], execution_order: order,
+              telemetry_by_node: HashMap::new(), breakpoints: Vec::new(),
+              selected_node_id: Some(selected()), on_select_node: move |name| selected.set(name),
+            }
+          }
+          div { class: "space-y-3 overflow-y-auto p-1 text-xs",
+            div { class: "break-words", "data-testid": "workflow-sources", "资料来源 · {source_names}" }
+            div {
+              if model.is_empty() { "默认模型" } else { "模型 · {model}" }
+              if budget.trim().is_empty() { " · 未设预算上限" } else { " · 总预算 ${budget}（均分）" }
+            }
+            NativeSelect { value: selected(), on_value_change: move |name| selected.set(name),
+              "data-testid": "workflow-output",
+              option { value: "所选资料", "所选资料" }
+              for name in names { option { key: "{name}", value: "{name}", "{name}" } }
+            }
+            if let Some(spec) = current {
+              h3 { class: "font-semibold", "{spec.title}" }
+              {generator_fields(spec, drafts)}
+            } else {
+              p { "返回笔记本可以更改勾选范围。" }
+            }
+          }
+        }
+        div { class: "flex gap-2 items-center justify-end",
+          span { class: "text-xs text-destructive", "{error}" }
+          Button { variant: ButtonVariant::Ghost, "data-testid": "cancel-workflow", onclick: move |_| on_close.call(()), "取消" }
+          Button { variant: ButtonVariant::Primary, "data-testid": "run-workflow",
+            onclick: move |_| {
+              if let Err(msg) = parse_cost_limit_usd_draft(&budget) { error.set(msg); return; }
+              match edited_outputs(&items, &drafts.read()) {
+                Ok(outputs) => on_run.call(outputs),
+                Err(msg) => error.set(msg),
+              }
+            },
+            "运行并返回笔记本"
           }
         }
       }

@@ -1109,6 +1109,61 @@ pub fn build_initial_generator_drafts() -> GeneratorDraftMap {
   out
 }
 
+// Both the planner and manual selection enforce one entry per output kind.
+pub fn workflow_drafts(items: &[NotebookPlannedItem]) -> GeneratorDraftMap {
+  let mut drafts = build_initial_generator_drafts();
+  for item in items {
+    if let Some(params) = item.params.as_object() {
+      let fields = drafts.entry(item.kind.clone()).or_default();
+      for (key, value) in params {
+        fields.insert(
+          key.clone(),
+          value
+            .as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|| value.to_string()),
+        );
+      }
+    }
+  }
+  drafts
+}
+
+/// Apply just the fields the user changed. Planner-specific options and
+/// provider defaults on sibling tasks must survive an edit unchanged.
+pub fn edited_outputs(
+  items: &[NotebookPlannedItem],
+  drafts: &GeneratorDraftMap,
+) -> Result<Vec<NotebookPlannedItem>, String> {
+  let initial = workflow_drafts(items);
+  let mut outputs = items.to_vec();
+  for item in &mut outputs {
+    let Some(fields) = drafts.get(&item.kind) else {
+      continue;
+    };
+    if initial.get(&item.kind) == Some(fields) {
+      continue;
+    }
+    let spec =
+      find_studio_generator(&item.kind).ok_or_else(|| format!("未知格式 {}", item.kind))?;
+    let params = build_generator_params(spec, Some(fields))?;
+    if item.params.is_null() {
+      item.params = serde_json::json!({});
+    }
+    let target = item.params.as_object_mut().ok_or("制作参数格式有误")?;
+    for field in spec.fields {
+      if fields.get(field.key) != initial.get(&item.kind).and_then(|old| old.get(field.key)) {
+        if let Some(value) = params.get(field.key) {
+          target.insert(field.key.into(), value.clone());
+        } else {
+          target.remove(field.key);
+        }
+      }
+    }
+  }
+  Ok(outputs)
+}
+
 pub fn build_generator_params(
   spec: &StudioGeneratorSpec,
   raw: Option<&BTreeMap<String, String>>,
@@ -1121,26 +1176,14 @@ pub fn build_generator_params(
         let checked = val.map(|v| v == "true").unwrap_or(field.default_bool);
         params.insert(field.key.to_string(), serde_json::Value::Bool(checked));
       }
-      ParamFieldKind::Number { .. } => {
+      ParamFieldKind::Number { min, max } => {
         let text = val.unwrap_or(field.default_str).trim();
-        let parsed = text.parse::<f64>().map_err(|_| {
-          format!(
-            "「{}」的参数「{}」必须是有效数字。",
-            spec.title, field.label
-          )
-        })?;
-        if !parsed.is_finite() {
-          return Err(format!(
-            "「{}」的参数「{}」必须是有效数字。",
-            spec.title, field.label
-          ));
-        }
-        let json_num = if parsed.fract() == 0.0 {
-          serde_json::json!(parsed as i64)
-        } else {
-          serde_json::json!(parsed)
-        };
-        params.insert(field.key.to_string(), json_num);
+        let parsed = text
+          .parse::<i64>()
+          .ok()
+          .filter(|n| (min..=max).contains(n))
+          .ok_or_else(|| format!("「{}」应为 {min} 到 {max} 之间的整数。", field.label))?;
+        params.insert(field.key.to_string(), parsed.into());
       }
       ParamFieldKind::Text => {
         let text = val.unwrap_or(field.default_str).trim();
@@ -1461,6 +1504,38 @@ pub async fn get_run_status(
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn edit_output_keeps_sibling_params_and_unlisted_plan_fields() {
+    let items = vec![
+      NotebookPlannedItem {
+        kind: "slides".into(),
+        params: serde_json::json!({"slides":5, "focus":"组会", "theme":"navy"}),
+        reason: None,
+      },
+      NotebookPlannedItem {
+        kind: "audio_overview".into(),
+        params: serde_json::json!({"minutes":10}),
+        reason: None,
+      },
+    ];
+    let mut drafts = workflow_drafts(&items);
+    assert_eq!(drafts["slides"]["slides"], "5");
+    drafts
+      .get_mut("slides")
+      .unwrap()
+      .insert("slides".into(), "9".into());
+    let updated = edited_outputs(&items, &drafts).unwrap();
+    assert_eq!(updated[0].params["slides"], 9);
+    assert_eq!(updated[0].params["theme"], "navy");
+    assert_eq!(updated[1], items[1]);
+    assert_eq!(items[0].params["slides"], 5);
+    drafts
+      .get_mut("slides")
+      .unwrap()
+      .insert("slides".into(), "999".into());
+    assert!(edited_outputs(&items, &drafts).is_err());
+  }
 
   #[test]
   fn notebook_guidance_distinguishes_configuration_from_service_failures() {

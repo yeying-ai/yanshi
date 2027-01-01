@@ -46,3 +46,61 @@ test('two jobs finish, even if SSE is interrupted, and native previews work', as
   await expect(ui('interactive-quiz')).toBeVisible();
   await expect(ui('interactive-flashcards')).toBeVisible();
 });
+
+test('workflow editor scopes parallel outputs, cancels cleanly and preserves budget', async ({ page }) => {
+  const ui = (id: string) => page.getByTestId(id);
+  await page.goto('/ui/notebooks');
+  await ui('nb-options').click();
+  await ui('nb-tenant-input').fill('e2e-edit-' + Date.now());
+  await ui('nb-cost-limit-input').fill('2');
+  await ui('new-notebook-title-input').fill('组会');
+  await ui('create-notebook-btn').click();
+  const ids: string[] = [];
+  for (const title of ['实验报告', '访谈录音转写', '无关记录']) {
+    if (ids.length) await ui('add-source').click();
+    await ui('source-title-input').fill(title);
+    await ui('source-text-input').fill(title + '。窗口大小从 10 秒改为 30 秒。');
+    await ui('ingest-source-submit-btn').click();
+    await expect(ui('sources-scope-summary')).toContainText((ids.length + 1) + '/' + (ids.length + 1));
+    const row = page.locator('[data-testid^="source-checkbox-"]');
+    const all = await row.evaluateAll(els => els.map(el => el.getAttribute('data-testid')!.slice('source-checkbox-'.length)));
+    ids.push(all.find(id => !ids.includes(id))!);
+  }
+  await ui('nb-model-input').fill('demo');
+  await page.keyboard.press('Escape');
+  await page.route('**/notebooks/*/plan', route => route.fulfill({ json: {
+    items: [{ kind: 'slides', params: { slides: 5 } }, { kind: 'audio_overview', params: { minutes: 10 } }],
+  } }));
+  await ui('studio-plan-goal-input').fill('10 分钟组会分享');
+  await ui('studio-plan-submit-btn').click();
+  await expect(ui('studio-plan-result')).toBeVisible();
+  await ui('source-checkbox-' + ids[2]).click();
+  await expect(ui('studio-plan-result')).toHaveCount(0);
+  await ui('studio-plan-submit-btn').click();
+  let submissions = 0;
+  await page.route('**/notebooks/*/generate-batch', route => {
+    submissions++;
+    return route.fulfill({ json: { runs: [] } });
+  });
+  await ui('edit-plan-workflow').click();
+  await expect(ui('workflow-sources')).not.toContainText('无关记录');
+  await expect(ui('workflow-graph-canvas')).toBeVisible();
+  await ui('generator-slides-field-slides').fill('8');
+  await ui('cancel-workflow').click();
+  expect(submissions).toBe(0);
+  await ui('edit-plan-workflow').click();
+  await expect(ui('generator-slides-field-slides')).toHaveValue('5');
+  await ui('generator-slides-field-slides').fill('9');
+  const sent = page.waitForRequest('**/notebooks/*/generate-batch');
+  await ui('run-workflow').click();
+  const request = (await sent).postDataJSON();
+  expect(request.source_ids.sort()).toEqual(ids.slice(0, 2).sort());
+  expect(request.model).toBe('demo');
+  expect(request.cost_limit_usd).toBe(2);
+  expect(request.items).toEqual([
+    { kind: 'slides', params: { slides: 9 } },
+    { kind: 'audio_overview', params: { minutes: 10 } },
+  ]);
+  await expect(ui('notebook-workflow')).toHaveCount(0);
+  expect(submissions).toBe(1);
+});
