@@ -294,6 +294,7 @@ pub fn NotebookWorkspacePage(
   // Right pane: Studio Quick-Launch, AI Plan, live runs & Artifacts gallery
   let mut plan_goal_draft = use_signal(String::new);
   let mut plan_busy = use_signal(|| false);
+  let mut plan_revision = use_signal(|| 0u64);
   let mut studio_plan = use_signal(|| None::<NotebookPlanResponse>);
   let mut expanded_kind = use_signal(|| "report".to_string());
   let mut config_dialog_kind = use_signal(|| None::<String>);
@@ -481,6 +482,28 @@ pub fn NotebookWorkspacePage(
     .filter(|s| s.status == "ready" && !excluded_set.contains(&s.id))
     .count();
   let scoped_source_ids = resolve_scoped_source_ids(&cur_sources, &excluded_set);
+  let selected: Vec<_> = cur_sources
+    .iter()
+    .filter(|s| s.status == "ready" && !excluded_set.contains(&s.id))
+    .map(|s| (s.id.clone(), s.title.clone()))
+    .collect();
+  let selected_titles = selected
+    .iter()
+    .map(|(_, name)| name.as_str())
+    .collect::<Vec<_>>()
+    .join("、");
+  let context = (
+    selected,
+    model_name(),
+    plan_goal_draft(),
+    selected_notebook_id(),
+  );
+  use_effect(use_reactive((&context,), move |_| {
+    let revision = plan_revision.peek().wrapping_add(1);
+    plan_revision.set(revision);
+    studio_plan.set(None);
+    plan_busy.set(false);
+  }));
   let source_title_by_id: HashMap<String, String> = cur_sources
     .iter()
     .map(|s| (s.id.clone(), s.title.clone()))
@@ -771,7 +794,14 @@ pub fn NotebookWorkspacePage(
       .into_iter()
       .map(|kind| {
         let spec = find_studio_generator(&kind).ok_or_else(|| format!("不支持的格式 {kind}"))?;
-        let params = build_generator_params(spec, drafts.get(&kind))?;
+        let mut params = build_generator_params(spec, drafts.get(&kind))?;
+        let goal = plan_goal_draft();
+        if !goal.trim().is_empty()
+          && let Some(default) = spec.fields.iter().find(|field| field.key == "focus")
+          && params.get("focus").and_then(|v| v.as_str()) == Some(default.default_str)
+        {
+          params.insert("focus".into(), goal.trim().into());
+        }
         Ok(NotebookPlannedItem {
           kind,
           params: params.into(),
@@ -2289,7 +2319,7 @@ pub fn NotebookWorkspacePage(
               div { class: "border-b border-border px-3 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0",
                 div { class: "flex items-center gap-2",
                   span { class: "text-sm font-semibold text-foreground", "制作成品" }
-                  Badge { variant: BadgeVariant::Secondary, "{STUDIO_GENERATORS.len()} 种" }
+
                 }
                 div { class: "flex items-center gap-1.5",
                   if !batch_selected_kinds().is_empty() {
@@ -2317,16 +2347,128 @@ pub fn NotebookWorkspacePage(
                       "清空"
                     }
                   } else {
-                    span { class: "text-[11px] text-muted-foreground", "点击即生成 · ✎ 定制参数" }
+                    span { class: "text-[11px] text-muted-foreground", "点选直接制作，勾选可多选" }
                   }
                 }
               }
 
               div { class: "flex-1 overflow-y-auto p-3 space-y-3.5",
-                // ── 2-Column Studio Quick-Launch Grid (8 Core + 4 Advanced) ──
+                // ── Compact AI Studio Planner (/plan) ──
+                div { class: "rounded-lg border border-border bg-background/80 p-2.5 space-y-2",
+                  div { class: "flex items-center gap-1.5",
+                    div { class: "flex-1 min-w-0",
+                      Input {
+                        value: plan_goal_draft(),
+                        placeholder: "例如，准备 10 分钟组会分享".to_string(),
+                        class: "h-7 text-xs".to_string(),
+                        "data-testid": "studio-plan-goal-input",
+                        on_value_change: move |v: String| plan_goal_draft.set(v),
+                      }
+                    }
+                    Button {
+                      variant: ButtonVariant::Secondary,
+                      size: ButtonSize::Sm,
+                      class: "h-7 px-2.5 text-xs shrink-0 whitespace-nowrap".to_string(),
+                      disabled: plan_busy() || selected_ready_count == 0 || plan_goal_draft().trim().is_empty(),
+                      "data-testid": "studio-plan-submit-btn",
+                      onclick: {
+                        let tok = api_token.clone();
+                        let ten = tenant_id();
+                        let nb_id = selected_notebook_id();
+                        let scope = scoped_source_ids.clone();
+                        move |_| {
+                          let goal = plan_goal_draft().trim().to_string();
+                          if goal.is_empty() {
+                            error_banner.set(Some("请先描述制作目标。".to_string()));
+                            return;
+                          }
+                          if selected_ready_count == 0 {
+                            error_banner.set(Some("请至少勾选一份「可用」资料来源后再执行 AI 规划。".to_string()));
+                            return;
+                          }
+                          let mut body = serde_json::json!({ "goal": goal, "max_items": 4 });
+                          if let Some(m) = body.as_object_mut() {
+                            let mdl = model_name().trim().to_string();
+                            if !mdl.is_empty() {
+                              m.insert("model".to_string(), serde_json::json!(mdl));
+                            }
+                            if let Some(ids) = scope.clone() {
+                              m.insert("source_ids".to_string(), serde_json::json!(ids));
+                            }
+                          }
+                          let tok = tok.clone();
+                          let ten = ten.clone();
+                          let nb_id = nb_id.clone();
+                          plan_busy.set(true);
+                          error_banner.set(None);
+                          spawn(async move {
+                            let revision = *plan_revision.peek();
+                            let result = plan_notebook(&nb_id, &body, &ten, &tok).await;
+                            if revision != *plan_revision.peek() { return; }
+                            match result {
+                              Ok(plan) => studio_plan.set(Some(plan)),
+                              Err(err) => error_banner.set(Some(format!("规划失败：{}", notebook_failure(&err)))),
+                            }
+                            plan_busy.set(false);
+                          });
+                        }
+                      },
+                      if plan_busy() { "规划中…" } else { "推荐组合" }
+                    }
+                  }
+
+                  if let Some(plan) = studio_plan() {
+                    div { class: "rounded-md border border-border bg-muted/30 p-2 space-y-2 text-xs", "data-testid": "studio-plan-result",
+                      div { class: "flex items-center justify-between gap-2",
+                        span { class: "font-semibold truncate", "推荐组合（{plan.items.len()} 项）" }
+                        Button {
+                          variant: ButtonVariant::Primary,
+                          size: ButtonSize::Sm,
+                          class: "h-6 px-2 text-[11px] shrink-0".to_string(),
+                          disabled: batch_busy() || plan.items.is_empty(),
+                          "data-testid": "studio-plan-execute-btn",
+                          onclick: {
+                            let items = plan.items.clone();
+                            move |_| submit.call((items.clone(), true))
+                          },
+                          "确认制作"
+                        }
+                      }
+                      p { class: "text-xs text-muted-foreground break-words", "使用 {selected_titles}" }
+                      p { class: "text-xs text-muted-foreground",
+                        if cost_limit_draft().trim().is_empty() { "未设预算上限" }
+                        else { "预算上限 ${cost_limit_draft()}，各任务均分" }
+                      }
+                      if !plan.rationale.is_empty() {
+                        p { class: "text-[11px] text-muted-foreground", "{plan.rationale}" }
+                      }
+                      ul { class: "space-y-1",
+                        for item in &plan.items {
+                          li { class: "flex items-center gap-1.5 text-[11px]",
+                            Badge { variant: BadgeVariant::Outline, {find_studio_generator(&item.kind).map(|spec| spec.short_title).unwrap_or(&item.kind)} }
+                            if let Some(reason) = item.reason.as_deref() {
+                              span { class: "text-muted-foreground truncate", "{reason}" }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+
+                // ── Direct and multiple outputs ──
                 div { class: "space-y-2", "data-testid": "studio-generators-list",
+                  div { class: "flex items-center justify-between",
+                    span { class: "text-xs font-semibold", "直接制作" }
+                    button {
+                      r#type: "button", class: "text-xs text-primary hover:underline cursor-pointer",
+                      "data-testid": "toggle-advanced-generators-btn",
+                      onclick: move |_| show_advanced_generators.set(!show_advanced_generators()),
+                      if show_advanced_generators() { "收起" } else { "全部 {STUDIO_GENERATORS.len()} 种" }
+                    }
+                  }
                   div { class: "grid grid-cols-2 gap-2",
-                    for spec in STUDIO_GENERATORS.iter().filter(|s| s.is_core) {
+                    for spec in STUDIO_GENERATORS.iter().filter(|s| show_advanced_generators() || (s.is_core && matches!(s.kind, "audio_overview" | "slides" | "flashcards" | "quiz"))) {
                       {
                         let kind = spec.kind;
                         let is_batch_checked = batch_selected_kinds().iter().any(|k| k == kind);
@@ -2347,7 +2489,7 @@ pub fn NotebookWorkspacePage(
                               r#type: "button",
                               class: "flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer disabled:opacity-50",
                               title: "{spec.title}：{spec.summary}",
-                              disabled: is_busy || selected_notebook_id().is_empty(),
+                              disabled: batch_busy() || generate_busy_kind().is_some() || selected_ready_count == 0,
                               "data-testid": "generator-launch-{kind}",
                               onclick: move |_| launch(spec_ref, false),
                               div { class: "w-8 h-8 rounded-lg flex items-center justify-center shrink-0 {accent}",
@@ -2419,201 +2561,6 @@ pub fn NotebookWorkspacePage(
                     }
                   }
 
-                  // Collapsible Advanced 4 Generators
-                  button {
-                    r#type: "button",
-                    class: "w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg border border-dashed border-border text-[11px] text-muted-foreground hover:text-foreground hover:bg-accent/40 transition-colors cursor-pointer",
-                    "data-testid": "toggle-advanced-generators-btn",
-                    onclick: move |_| show_advanced_generators.set(!show_advanced_generators()),
-                    span { "进阶交付物（数据提取表 · AI 插图课件 · 演播精讲 · 辩论电台）" }
-                    span { class: "shrink-0 ml-2",
-                      if show_advanced_generators() { "收起 ▴" } else { "展开 +4 ▾" }
-                    }
-                  }
-
-                  if show_advanced_generators() {
-                    div { class: "grid grid-cols-2 gap-2",
-                      for spec in STUDIO_GENERATORS.iter().filter(|s| !s.is_core) {
-                        {
-                          let kind = spec.kind;
-                          let is_batch_checked = batch_selected_kinds().iter().any(|k| k == kind);
-                          let is_busy = generate_busy_kind().as_deref() == Some(kind);
-                          let accent = studio_tile_accent(kind);
-                          let spec_ref: &'static StudioGeneratorSpec = spec;
-                          let mut launch = launch_single_generator;
-                          rsx! {
-                            div {
-                              key: "{kind}",
-                              class: if is_batch_checked {
-                                "group relative rounded-xl border border-primary/70 bg-primary/5 hover:bg-accent/50 transition-colors p-2 flex items-center gap-2 min-w-0"
-                              } else {
-                                "group relative rounded-xl border border-border bg-background hover:bg-accent/50 hover:border-primary/40 transition-colors p-2 flex items-center gap-2 min-w-0"
-                              },
-                              "data-testid": "generator-card-{kind}",
-                              button {
-                                r#type: "button",
-                                class: "flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer disabled:opacity-50",
-                                title: "{spec.title}：{spec.summary}",
-                                disabled: is_busy || selected_notebook_id().is_empty(),
-                                "data-testid": "generator-launch-{kind}",
-                                onclick: move |_| launch(spec_ref, false),
-                                div { class: "w-8 h-8 rounded-lg flex items-center justify-center shrink-0 {accent}",
-                                  {render_studio_icon(kind)}
-                                }
-                                div { class: "min-w-0 flex-1",
-                                  span { class: "block text-xs font-medium text-foreground truncate", "{spec.short_title}" }
-                                  p { class: "text-[10px] text-muted-foreground truncate",
-                                    if is_busy { "启动中…" } else { "{spec.deliverable_badge}" }
-                                  }
-                                }
-                              }
-                              div { class: "flex flex-col items-center gap-1 shrink-0",
-                                button {
-                                  r#type: "button",
-                                  class: "w-5 h-5 rounded-md flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer",
-                                  title: "自定义生成参数",
-                                  "data-testid": "generator-config-{kind}",
-                                  onclick: move |_| {
-                                    expanded_kind.set(kind.to_string());
-                                    config_dialog_kind.set(Some(kind.to_string()));
-                                  },
-                                  svg {
-                                    class: "w-3 h-3",
-                                    view_box: "0 0 24 24",
-                                    fill: "none",
-                                    stroke: "currentColor",
-                                    stroke_width: "2",
-                                    stroke_linecap: "round",
-                                    stroke_linejoin: "round",
-                                    path { d: "M12 20h9" }
-                                    path { d: "M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" }
-                                  }
-                                }
-                                div { title: "勾选加入批量生成",
-                                  Checkbox {
-                                    checked: is_batch_checked,
-                                    "data-testid": "generator-batch-check-{kind}",
-                                    on_checked_change: move |checked: bool| {
-                                      let mut cur = batch_selected_kinds();
-                                      if checked {
-                                        if !cur.iter().any(|k| k == kind) {
-                                          if cur.len() >= MAX_STUDIO_BATCH_ITEMS {
-                                            error_banner.set(Some(format!(
-                                              "单次批量生成最多选择 {MAX_STUDIO_BATCH_ITEMS} 种生成器。"
-                                            )));
-                                            return;
-                                          }
-                                          cur.push(kind.to_string());
-                                        }
-                                      } else {
-                                        cur.retain(|k| k != kind);
-                                      }
-                                      batch_selected_kinds.set(cur);
-                                    },
-                                  }
-                                }
-                              }
-                            }
-                          }
-                        }
-                      }
-                    }
-                  }
-                }
-
-                // ── Compact AI Studio Planner (/plan) ──
-                div { class: "rounded-lg border border-border bg-background/80 p-2.5 space-y-2",
-                  div { class: "flex items-center gap-1.5",
-                    div { class: "flex-1 min-w-0",
-                      Input {
-                        value: plan_goal_draft(),
-                        placeholder: "描述目标，AI 自动规划组合（如：期末复习）…".to_string(),
-                        class: "h-7 text-xs".to_string(),
-                        "data-testid": "studio-plan-goal-input",
-                        on_value_change: move |v: String| plan_goal_draft.set(v),
-                      }
-                    }
-                    Button {
-                      variant: ButtonVariant::Secondary,
-                      size: ButtonSize::Sm,
-                      class: "h-7 px-2.5 text-xs shrink-0 whitespace-nowrap".to_string(),
-                      disabled: plan_busy() || selected_notebook_id().is_empty(),
-                      "data-testid": "studio-plan-submit-btn",
-                      onclick: {
-                        let tok = api_token.clone();
-                        let ten = tenant_id();
-                        let nb_id = selected_notebook_id();
-                        let scope = scoped_source_ids.clone();
-                        move |_| {
-                          let goal = plan_goal_draft().trim().to_string();
-                          if goal.is_empty() {
-                            error_banner.set(Some("请输入本次内容生产的规划目标。".to_string()));
-                            return;
-                          }
-                          if selected_ready_count == 0 {
-                            error_banner.set(Some("请至少勾选一份「可用」资料来源后再执行 AI 规划。".to_string()));
-                            return;
-                          }
-                          let mut body = serde_json::json!({ "goal": goal, "max_items": 4 });
-                          if let Some(m) = body.as_object_mut() {
-                            let mdl = model_name().trim().to_string();
-                            if !mdl.is_empty() {
-                              m.insert("model".to_string(), serde_json::json!(mdl));
-                            }
-                            if let Some(ids) = scope.clone() {
-                              m.insert("source_ids".to_string(), serde_json::json!(ids));
-                            }
-                          }
-                          let tok = tok.clone();
-                          let ten = ten.clone();
-                          let nb_id = nb_id.clone();
-                          plan_busy.set(true);
-                          error_banner.set(None);
-                          spawn(async move {
-                            match plan_notebook(&nb_id, &body, &ten, &tok).await {
-                              Ok(plan) => studio_plan.set(Some(plan)),
-                              Err(err) => error_banner.set(Some(format!("规划失败：{}", notebook_failure(&err)))),
-                            }
-                            plan_busy.set(false);
-                          });
-                        }
-                      },
-                      if plan_busy() { "规划中…" } else { "AI 规划" }
-                    }
-                  }
-
-                  if let Some(plan) = studio_plan() {
-                    div { class: "rounded-md border border-border bg-muted/30 p-2 space-y-2 text-xs", "data-testid": "studio-plan-result",
-                      div { class: "flex items-center justify-between gap-2",
-                        span { class: "font-semibold truncate", "推荐组合（{plan.items.len()} 项）" }
-                        Button {
-                          variant: ButtonVariant::Primary,
-                          size: ButtonSize::Sm,
-                          class: "h-6 px-2 text-[11px] shrink-0".to_string(),
-                          disabled: batch_busy() || plan.items.is_empty(),
-                          "data-testid": "studio-plan-execute-btn",
-                          onclick: {
-                            let items = plan.items.clone();
-                            move |_| submit.call((items.clone(), true))
-                          },
-                          "一键执行"
-                        }
-                      }
-                      if !plan.rationale.is_empty() {
-                        p { class: "text-[11px] text-muted-foreground", "{plan.rationale}" }
-                      }
-                      ul { class: "space-y-1",
-                        for item in &plan.items {
-                          li { class: "flex items-center gap-1.5 text-[11px]",
-                            Badge { variant: BadgeVariant::Outline, "{item.kind}" }
-                            if let Some(reason) = item.reason.as_deref() {
-                              span { class: "text-muted-foreground truncate", "{reason}" }
-                            }
-                          }
-                        }
-                      }
-                    }
-                  }
                 }
 
                 // ── Live Generator Runs Queue ──
@@ -2663,7 +2610,7 @@ pub fn NotebookWorkspacePage(
                 div { class: "space-y-2.5",
                   div { class: "flex flex-wrap items-center justify-between gap-2",
                     div { class: "flex items-center gap-1.5",
-                      span { class: "text-xs font-semibold text-foreground", "成品画廊" }
+                      span { class: "text-xs font-semibold text-foreground", "我的成品" }
                       Badge { variant: BadgeVariant::Secondary, "{all_artifacts.len()}" }
                     }
                     div { class: "flex items-center gap-1.5",
@@ -2708,7 +2655,7 @@ pub fn NotebookWorkspacePage(
                   div { class: "space-y-3", "data-testid": "notebook-artifacts-gallery",
                     if filtered_artifacts.is_empty() {
                       p { class: "text-xs text-muted-foreground rounded-lg border border-dashed border-border p-4 text-center leading-relaxed",
-                        "暂无已挂载成品。点击上方任意 Studio 卡片即可一键生成，交付物将自动保存在此处。"
+                        "制作完成后，文件会自动出现在这里。"
                       }
                     } else {
                       for art in filtered_artifacts {

@@ -463,7 +463,12 @@ fn short_chunk_label(chunk_id: &str) -> &str {
 }
 
 pub fn has_exclusive_deliverable_view(deliverable: &NotebookDeliverable) -> bool {
-  deliverable.kind == "data_table" && extract_deliverable_table(deliverable).is_some()
+  match deliverable.kind.as_str() {
+    "data_table" => extract_deliverable_table(deliverable).is_some(),
+    "quiz" => !extract_quiz_questions(deliverable).is_empty(),
+    "flashcards" => !extract_flashcards(deliverable).is_empty(),
+    _ => false,
+  }
 }
 
 // ── Citation Bar Component ───────────────────────────────────────────────────
@@ -1355,6 +1360,25 @@ pub fn AuthorizedMedia(
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn native_study_views_replace_only_renderable_html() {
+    for (kind, item) in [
+      ("flashcards", serde_json::json!({"front":"A","back":"B"})),
+      (
+        "quiz",
+        serde_json::json!({"question":"A","options":["B","C"],"answer":1}),
+      ),
+    ] {
+      let mut doc = NotebookDeliverable {
+        kind: kind.into(),
+        ..Default::default()
+      };
+      assert!(!has_exclusive_deliverable_view(&doc));
+      doc.content = Some(serde_json::json!({"items":[item]}));
+      assert!(has_exclusive_deliverable_view(&doc));
+    }
+  }
 
   #[test]
   fn rfc4180_csv_and_tsv_parsing_handles_quotes_and_crlf() {
