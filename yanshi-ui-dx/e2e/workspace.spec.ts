@@ -104,3 +104,107 @@ test('workflow editor scopes parallel outputs, cancels cleanly and preserves bud
   await expect(ui('notebook-workflow')).toHaveCount(0);
   expect(submissions).toBe(1);
 });
+
+test('create stays focused and model setup preserves the question and sources', async ({ page }) => {
+  const ui = (id: string) => page.getByTestId(id);
+  await page.setViewportSize({ width: 960, height: 640 });
+  await page.goto('/ui/notebooks');
+  await ui('nb-options').click();
+  await ui('nb-tenant-input').fill('e2e-start-' + Date.now());
+  await page.keyboard.press('Escape');
+  await ui('nb-new').click();
+  await expect(ui('new-notebook-title-input')).toBeVisible();
+  await expect(ui('nb-tenant-input')).toHaveCount(0);
+  await expect(ui('nb-cost-limit-input')).toHaveCount(0);
+  await ui('new-notebook-title-input').fill('实验记录');
+  await ui('create-notebook-btn').click();
+  await ui('source-title-input').fill('观察报告');
+  await ui('source-text-input').fill('春分期间，塞文河涌潮的潮差可以达到十五米。');
+  await ui('ingest-source-submit-btn').click();
+  await expect(ui('sources-scope-summary')).toContainText('1/1');
+  await ui('studio-plan-goal-input').fill('十分钟分享');
+  const question = '塞文河涌潮的潮差是多少？';
+  await ui('notebook-ask-input').fill(question);
+  await page.route('**/notebooks/*/ask', route => route.fulfill({
+    status: 400, json: { error: { message: 'choose YANSHI_GENERATE_MODEL or specify model' } },
+  }), { times: 1 });
+  await ui('notebook-ask-submit-btn').click();
+  await expect(ui('notebook-error-banner')).toContainText('请先选择模型');
+  await expect(ui('notebook-error-banner')).not.toContainText('YANSHI_GENERATE_MODEL');
+  await ui('nb-model-settings').click();
+  await expect(ui('model-config-drawer')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(ui('notebook-ask-input')).toHaveValue(question);
+  await expect(ui('studio-plan-goal-input')).toHaveValue('十分钟分享');
+  await expect(ui('sources-scope-summary')).toContainText('1/1');
+  // The fixed quiz mock does not know this source's UUID. Link a sample
+  // answer to a real chunk, then read the passage through the backend.
+  const checkbox = page.locator('[data-testid^="source-checkbox-"]').first();
+  const source = (await checkbox.getAttribute('data-testid'))!.slice('source-checkbox-'.length);
+  await page.route('**/notebooks/*/ask', route => route.fulfill({
+    json: {
+      question, answer: '十五米。', model: 'demo', used_chunk_count: 1,
+      citations: [{ source_id: source, chunk_id: source + ':0', quote: '十五米' }],
+    },
+  }));
+  await ui('nb-model-input').fill('demo');
+  await page.keyboard.press('Escape');
+  await ui('notebook-ask-submit-btn').click();
+  await ui('notebook-ask-result').locator('[data-testid^="citation-chip-"]').first().click();
+  await expect(ui('chunk-reader-content')).toContainText('十五米');
+  await page.keyboard.press('Escape');
+  await expect(ui('notebook-ask-result')).toContainText('十五米');
+});
+
+test('a failed output retries alone and a late response stays in its notebook', async ({ page }) => {
+  const ui = (id: string) => page.getByTestId(id);
+  await page.goto('/ui/notebooks');
+  await ui('nb-options').click();
+  await ui('nb-tenant-input').fill('e2e-retry-' + Date.now());
+  await ui('new-notebook-title-input').fill('第一次实验');
+  await ui('create-notebook-btn').click();
+  await ui('source-title-input').fill('实验记录');
+  await ui('source-text-input').fill('潮差可以达到十五米。');
+  await ui('ingest-source-submit-btn').click();
+  await expect(ui('sources-scope-summary')).toContainText('1/1');
+  await page.route('**/notebooks/*/generate-batch', route => {
+    const runs = route.request().postDataJSON().items.map(({ kind }: { kind: string }) =>
+      ({ run_id: 'trial-' + kind, kind, status: 'queued' }));
+    return route.fulfill({ json: { runs } });
+  });
+  await page.route('**/runs/trial-*/events', route => route.abort());
+  await page.route('**/runs/trial-quiz', route => route.fulfill({
+    json: { status: 'failed', error: 'api key missing: SECRET_SENTINEL' },
+  }));
+  await page.route('**/runs/trial-flashcards', route => route.fulfill({ json: { status: 'succeeded' } }));
+  await ui('generator-batch-check-flashcards').click();
+  await ui('generator-batch-check-quiz').click();
+  await ui('edit-selected-workflow').click();
+  await ui('run-workflow').click();
+  const queue = ui('tracked-generator-runs');
+  await expect(queue).toContainText('已完成');
+  await expect(queue).toContainText('失败');
+  await expect(queue).toContainText('密钥');
+  await expect(page.locator('body')).not.toContainText('SECRET_SENTINEL');
+  const pending = page.waitForEvent('request', r => r.url().endsWith('/generate'));
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/notebooks/*/generate', async route => {
+    await gate;
+    await route.fulfill({ json: { kind: 'quiz', run_id: 'trial-quiz', status: 'queued' } });
+  });
+  await ui('retry-trial-quiz').click();
+  const request = await pending;
+  expect(request.postDataJSON().kind).toBe('quiz');
+  await ui('nb-new').click();
+  await ui('new-notebook-title-input').fill('第二次实验');
+  await ui('create-notebook-btn').click();
+  await expect(queue).toHaveCount(0);
+  const finished = page.waitForEvent('requestfinished', r => r === request);
+  release();
+  await finished;
+  await expect(ui('notebook-selector').locator('option:checked')).toHaveText('第二次实验');
+  await expect(queue).toHaveCount(0);
+  await expect(ui('notebook-error-banner')).toHaveCount(0);
+  await expect(page.locator('[data-testid^="artifact-card-"]')).toHaveCount(0);
+});

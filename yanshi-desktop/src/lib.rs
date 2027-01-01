@@ -112,18 +112,19 @@ pub fn run() {
           err.into()
         })?;
 
-      #[cfg(feature = "custom-protocol")]
-      let embedded_ui_assets: Option<local_engine::EmbeddedUiAssetLookup> = {
+      // The Tauri CLI enables tauri/custom-protocol directly. The optional
+      // feature on this crate is only a forwarding alias for cargo builds.
+      let embedded_ui_assets: Option<local_engine::EmbeddedUiAssetLookup> = if tauri::is_dev() {
+        None
+      } else {
         let app_handle = app.handle().clone();
         Some(Arc::new(move |rel_path: &str| {
           app_handle
             .asset_resolver()
-            .get(rel_path.to_string())
+            .get_for_scheme(rel_path.to_string(), false)
             .map(|asset| asset.bytes)
         }))
       };
-      #[cfg(not(feature = "custom-protocol"))]
-      let embedded_ui_assets: Option<local_engine::EmbeddedUiAssetLookup> = None;
 
       let (api_base, api_token, engine_state) = tauri::async_runtime::block_on(
         local_engine::start_authenticated_loopback_engine_with_assets(

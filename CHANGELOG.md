@@ -560,6 +560,14 @@ _New entries go here. Will roll into the next tag (likely
 
 ### Added
 
+- **YanShi notebooks on desktop and web.** The desktop opens the notebook
+  workspace. Select sources, ask questions with citations, choose formats or
+  request a plan, then edit each output on a shared canvas before submitting.
+  Progress and files recover after an interrupted event stream. The macOS
+  installer backs up the old Studio bundle and preserves the same app identity
+  and data directory. The bilingual homepage includes an example report,
+  editable slides, a sample meeting recording and installation instructions.
+
 - **Gemini native multi-speaker TTS (`multiSpeakerVoiceConfig` & 3.8+ `speechMetadata`), native PDF `document_source`, `render_audio` mastering upgrades, and `paper_podcast` / `paper_showcase` Studio generators (AK1–AK3).**
   - `yanshi-llm`: Extended `TtsRequest` with optional `speakers: Vec<SpeakerVoice>` and implemented Gemini native multi-speaker synthesis in `GoogleMediaProvider::synthesize` (supporting both Gemini 2.5 `multiSpeakerVoiceConfig` and Gemini 3.8+ per-turn `speechMetadata` speaker parts, registering `gemini-3.8-flash-tts` / `gemini-3.8-flash-lite-tts`), added Gemini 3.x / 4 `thinkingLevel` guards for structured JSON output, and added native PDF `inline_data`/`file_data` document attachment support across Gemini chat models.
   - `yanshi-nodes` / `yanshi-nodes-ai` / `yanshi-config`: Upgraded `render_audio` with optional inter-clip `pause_ms`, boundary `fade_ms`, `bitrate` (`32k..=320k`, default `192k`), `channels` (`1` mono / `2` stereo), and `<id>_seconds` / `<id>_duration` (`MM:SS`) outputs alongside EBU R128 loudness normalization; added optional `document_source` (with arXiv `/abs/`→`/pdf/` normalization + SSRF/path confinement) to `LlmNode`, `yaml`/`txt` formats to `render_markdown`, and dynamic `server_command` `input_mapping` to `mcp` nodes.

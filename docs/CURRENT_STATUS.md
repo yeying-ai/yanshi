@@ -1,6 +1,15 @@
 # Current Project Status
 
-Last updated: 2026-11-21 (Content Studio track **Y0–Y10**, **Z**, **AA**, **AB**,
+Last updated 2027-01-01
+
+**YanShi desktop and web.** The macOS package is now `YanShi.app`. It keeps
+the existing bundle ID and data paths. Desktop users start in notebooks, with
+source selection, cited Q&A and artifact creation in three panes. The notebook
+editor uses the existing graph canvas to configure independent outputs, while
+the full DAG debugger remains at `/ui/studio`. See [Web UI](WEB_UI.md) and
+[installation and trial](TRIAL_GUIDE.md#install-yanshi).
+
+Earlier baseline, 2026-11-21 (Content Studio track **Y0–Y10**, **Z**, **AA**, **AB**,
 **AC**, **AD**, **AE**, **AF**, **AG**, **AH**, **AI**, and **AJ** closed, including single-machine multi-core parallel `WorkflowTool` / `Skill` / `AgentNode` / `AgentTool` execution, unified `concurrent` (`8`) DAG scheduling across CLI / Server / Desktop, shared `CostMeter` ancestor budget pool + zero-DB `yanshi workflow run-batch`, plus the daily productivity, keynote & multi-paradigm creative
 studio suites — native pure-Rust OOXML `.pptx` writer, `16:9` widescreen Typst
 `.pdf` export, art-directed `illustration` node, 19 Studio catalogue workflows
@@ -144,7 +153,7 @@ contracts.
 ## Active Work
 
 The short-term execution queue in `TODOs.md` (maintainer-local, gitignored) is
-currently **empty** — every segment through **X** (2026-10-07 evaluation fixes),
+maintained separately. Earlier milestones through **X** (2026-10-07 evaluation fixes),
 **Y0–Y10** (the Content Studio reset specified by `RFC_CONTENT_STUDIO.md`),
 **Z** (2026-11-18 Notebook lifecycle closure, modality SSRF/gateway hardening &
 dogfooding refinements), **AA** (2026-11-19 `data_table` generator, persisted
@@ -175,8 +184,7 @@ persistence (`0017`) & idempotent artifact registration, portable `deliverables`
 restoration on `import`, lossless `raw_text` note editing, 24-route Studio→Notebook
 `POST /v1/notebooks/{id}/artifacts` + `yanshi notebook attach-run`, `workflow run --server`
 parity, interactive UI audio-transcript/video-storyboard viewers, and CI `dist/`
-freshness + `gateway-check` gates)
-has closed:
+freshness + `gateway-check` gates) are complete.
 
 - **Y0–Y2** — `RFC_CONTENT_STUDIO.md`, first-class `FlowValue::File` artifacts
   with DB registration + `/v1/runs/{id}/artifacts` streaming download + CLI

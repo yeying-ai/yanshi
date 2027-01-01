@@ -196,7 +196,23 @@ cp -R "${DX_PUBLIC}" "${OUT_DIR}/public"
 log "Build complete: ${OUT_DIR}/public"
 python3 - "${OUT_DIR}/public" <<'PY'
 import gzip, os, sys
-root = sys.argv[1]
+from pathlib import Path
+
+root = Path(sys.argv[1])
+# dx keeps prior hashed bundles in its incremental cache. Prune only our
+# staged copies, following the HTML → JS → WASM → CSS references in order.
+assets = root / "assets"
+parents = [root / "index.html"]
+for pattern in ("yanshi-ui-dx-dxh*.js", "yanshi-ui-dx_bg-dxh*.wasm", "app.generated-dxh*.css"):
+  candidates = list(assets.glob(pattern))
+  references = b"".join(path.read_bytes() for path in parents)
+  current = [path for path in candidates if path.name.encode() in references]
+  if not current:
+    break  # Different dx naming convention. Keep everything.
+  for path in set(candidates) - set(current):
+    path.unlink()
+  parents.extend(current)
+
 rows = []
 total_raw = 0
 total_gz = 0

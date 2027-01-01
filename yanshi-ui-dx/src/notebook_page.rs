@@ -237,7 +237,13 @@ pub fn NotebookWorkspacePage(
   // Top bar notebook CRUD & import/export
   let mut new_nb_title = use_signal(String::new);
   let mut create_nb_busy = use_signal(|| false);
-  let mut options_open = use_signal(|| false);
+  #[derive(Clone, Copy, PartialEq)]
+  enum NotebookDialog {
+    Create,
+    Options,
+  }
+  let mut notebook_dialog = use_signal(|| None::<NotebookDialog>);
+  let creating = notebook_dialog() == Some(NotebookDialog::Create);
   let mut adding_source = use_signal(|| false);
   let mut confirm_remove = use_signal(String::new);
   let mut renaming_nb = use_signal(|| false);
@@ -939,19 +945,23 @@ pub fn NotebookWorkspacePage(
             }
           }
           Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm, "data-testid": "nb-options",
-            onclick: move |_| options_open.set(true),
+            onclick: move |_| notebook_dialog.set(Some(NotebookDialog::Options)),
             "笔记本选项"
           }
           if !selected_notebook_id().is_empty() {
             Button { size: ButtonSize::Sm, "data-testid": "nb-new",
-              onclick: move |_| options_open.set(true), "+ 新建 / 导入" }
+              onclick: move |_| notebook_dialog.set(Some(NotebookDialog::Create)), "+ 新建 / 导入" }
           }
       }
-      Dialog { open: Some(options_open()), on_open_change: move |open| options_open.set(open),
+      Dialog { open: Some(notebook_dialog().is_some()),
+        on_open_change: move |open| if !open { notebook_dialog.set(None); },
         DialogOverlay {}
         DialogContent { class: "max-w-xl space-y-4 max-h-[85vh] overflow-y-auto".to_string(),
-          DialogTitle { "笔记本选项" }
-          DialogDescription { "{active_nb_title}" }
+          DialogTitle { if creating { "新建或导入笔记本" } else { "笔记本选项" } }
+          DialogDescription {
+            if creating { "输入标题创建空白笔记本，或打开已有的 JSON 笔记本包。" }
+            else { "{active_nb_title}" }
+          }
           div { class: "flex items-center gap-2 flex-wrap",
           // Inline Create Notebook
           div { class: "flex items-center gap-1",
@@ -992,7 +1002,7 @@ pub fn NotebookWorkspacePage(
                         list.retain(|n| n.id != id);
                         list.insert(0, created);
                         notebooks.set(list);
-                        options_open.set(false);
+                        notebook_dialog.set(None);
                         selected_notebook_id.set(id.clone());
                         on_navigate.call(format!("/ui/notebooks/{}", encode_uri_component(&id)));
                         notice_banner.set(Some(format!("已创建笔记本「{t}」，请添加资料。")));
@@ -1034,7 +1044,7 @@ pub fn NotebookWorkspacePage(
                               list.retain(|n| n.id != id);
                               list.insert(0, nb);
                               notebooks.set(list);
-                              options_open.set(false);
+                              notebook_dialog.set(None);
                               selected_notebook_id.set(id.clone());
                               on_navigate.call(format!("/ui/notebooks/{}", encode_uri_component(&id)));
                               let deliv = imported
@@ -1068,6 +1078,7 @@ pub fn NotebookWorkspacePage(
           }
 
           }
+          if !creating {
           div { class: "flex items-center gap-2 flex-wrap",
           if active_notebook().is_some() {
             if renaming_nb() {
@@ -1111,7 +1122,7 @@ pub fn NotebookWorkspacePage(
                               }
                             }
                             notebooks.set(list);
-                            renaming_nb.set(false); options_open.set(false);
+                            renaming_nb.set(false); notebook_dialog.set(None);
                             notice_banner.set(Some(format!("已将笔记本重命名为「{new_title}」。")));
                           }
                           Err(err) => error_banner.set(Some(format!("重命名失败：{}", notebook_failure(&err)))),
@@ -1259,7 +1270,7 @@ pub fn NotebookWorkspacePage(
               variant: ButtonVariant::Destructive,
               size: ButtonSize::Sm,
               "data-testid": "delete-notebook-btn",
-              onclick: move |_| { options_open.set(false); delete_dialog_open.set(true); },
+              onclick: move |_| { notebook_dialog.set(None); delete_dialog_open.set(true); },
               "删除"
             }
           }
@@ -1331,10 +1342,14 @@ pub fn NotebookWorkspacePage(
             "重置分栏"
           }
           }
+          }
           if let Some(msg) = error_banner() {
             p { class: "text-xs text-destructive", "{msg}" }
           }
-          Button { size: ButtonSize::Sm, onclick: move |_| options_open.set(false), "完成" }
+          Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm,
+            onclick: move |_| notebook_dialog.set(None),
+            if creating { "取消" } else { "完成" }
+          }
         }
       }
 
@@ -1408,7 +1423,7 @@ pub fn NotebookWorkspacePage(
             p { class: "text-sm text-muted-foreground", "放入报告、网页或录音，带着引用提问，再制作幻灯片和播客。" }
             div { class: "flex justify-center mt-3",
               Button { variant: ButtonVariant::Primary, "data-testid": "nb-new",
-                onclick: move |_| options_open.set(true), "新建或导入笔记本" }
+                onclick: move |_| notebook_dialog.set(Some(NotebookDialog::Create)), "新建或导入笔记本" }
             }
           }
         } else {
