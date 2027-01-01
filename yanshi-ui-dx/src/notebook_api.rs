@@ -245,6 +245,8 @@ pub struct RunStatusSummary {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TrackedGeneratorRun {
+  pub params: serde_json::Value,
+  pub failure: Option<String>,
   pub run_id: String,
   pub kind: String,
   pub status: String,
@@ -557,6 +559,34 @@ pub fn source_status_label(status: &str) -> &str {
     "failed" => "入库失败",
     other => other,
   }
+}
+
+pub fn run_status_label(status: &str) -> &'static str {
+  match status {
+    "queued" | "pending" => "排队中",
+    "succeeded" | "completed" => "已完成",
+    "failed" => "失败",
+    "cancelled" | "canceled" => "已取消",
+    "reconnecting" => "重新连接中",
+    _ => "进行中",
+  }
+}
+
+// Concurrent requests can arrive in reverse order. Only the finishing run
+// owns its files, so an older snapshot cannot erase another run's results.
+pub fn merge_run_files(
+  gallery: &mut Vec<NotebookArtifact>,
+  run_id: &str,
+  files: Vec<NotebookArtifact>,
+) -> bool {
+  let mut found = false;
+  for file in files.into_iter().filter(|file| file.run_id == run_id) {
+    found = true;
+    if !gallery.iter().any(|known| known.id == file.id) {
+      gallery.push(file);
+    }
+  }
+  found
 }
 
 pub fn is_run_terminal(status: &str) -> bool {
@@ -1403,6 +1433,26 @@ pub async fn get_run_status(
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn parallel_completions_merge_only_their_own_files_once() {
+    let file = |id: &str, run: &str| NotebookArtifact {
+      id: id.into(),
+      run_id: run.into(),
+      ..Default::default()
+    };
+    let mut gallery = vec![];
+    let older = vec![file("old", "deleted"), file("quiz", "a")];
+    let newer = vec![file("quiz", "a"), file("cards", "b")];
+    assert!(!merge_run_files(&mut gallery, "b", older.clone()));
+    assert!(merge_run_files(&mut gallery, "b", newer));
+    assert!(merge_run_files(&mut gallery, "a", older.clone()));
+    assert!(merge_run_files(&mut gallery, "a", older));
+    assert_eq!(gallery, vec![file("cards", "b"), file("quiz", "a")]);
+    assert_eq!(run_status_label("cancelled"), "已取消");
+    assert_eq!(run_status_label("succeeded"), "已完成");
+    assert_eq!(run_status_label("failed"), "失败");
+  }
 
   #[test]
   fn base64_encoder_matches_rfc4648_vectors() {

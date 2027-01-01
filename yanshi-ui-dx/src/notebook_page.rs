@@ -25,17 +25,18 @@ use crate::deliverable_viewer::{
 };
 use crate::notebook_api::{
   MAX_STUDIO_BATCH_ITEMS, Notebook, NotebookArtifact, NotebookAskResponse, NotebookChunk,
-  NotebookDeliverable, NotebookPlanResponse, NotebookSearchHit, NotebookSource, ParamFieldKind,
-  REPORT_PRESETS, STUDIO_GENERATORS, StudioGeneratorSpec, TrackedGeneratorRun, apply_report_preset,
-  ask_notebook, build_ask_history_payload, build_generator_params, build_initial_generator_drafts,
-  clear_notebook_messages, create_notebook, create_notebook_source, delete_notebook,
-  delete_notebook_artifact, delete_notebook_source, encode_base64, export_notebook_bundle,
-  find_studio_generator, format_ask_result_as_note_text, generate_notebook,
-  generate_notebook_batch, get_chunk, get_notebook_detail, get_run_status, get_source_chunks,
-  import_notebook_bundle, is_run_terminal, list_notebook_artifacts, list_notebook_messages,
-  list_notebooks, notebook_artifact_to_media_item, parse_cost_limit_usd_draft,
-  patch_notebook_source, plan_notebook, rename_notebook, resolve_scoped_source_ids,
-  retry_notebook_source, search_notebook, source_status_label,
+  NotebookDeliverable, NotebookPlanResponse, NotebookPlannedItem, NotebookSearchHit,
+  NotebookSource, ParamFieldKind, REPORT_PRESETS, STUDIO_GENERATORS, StudioGeneratorSpec,
+  TrackedGeneratorRun, apply_report_preset, ask_notebook, build_ask_history_payload,
+  build_generator_params, build_initial_generator_drafts, clear_notebook_messages, create_notebook,
+  create_notebook_source, delete_notebook, delete_notebook_artifact, delete_notebook_source,
+  encode_base64, export_notebook_bundle, find_studio_generator, format_ask_result_as_note_text,
+  generate_notebook, generate_notebook_batch, get_chunk, get_notebook_detail, get_run_status,
+  get_source_chunks, import_notebook_bundle, is_run_terminal, list_notebook_artifacts,
+  list_notebook_messages, list_notebooks, merge_run_files, notebook_artifact_to_media_item,
+  parse_cost_limit_usd_draft, patch_notebook_source, plan_notebook, rename_notebook,
+  resolve_scoped_source_ids, retry_notebook_source, run_status_label, search_notebook,
+  source_status_label,
 };
 
 const NB_TENANT_STORAGE_KEY: &str = "yanshi.ui.tenantId";
@@ -354,6 +355,13 @@ pub fn NotebookWorkspacePage(
       studio_plan.set(None);
       batch_selected_kinds.set(Vec::new());
       tracked_runs.set(Vec::new());
+      artifacts.set(Vec::new());
+      sources.set(Vec::new());
+      active_notebook.set(None);
+      generate_busy_kind.set(None);
+      batch_busy.set(false);
+      notice_banner.set(None);
+      error_banner.set(None);
       search_hits.set(None);
       renaming_nb.set(false);
       inspected_chunk.set(None);
@@ -368,7 +376,11 @@ pub fn NotebookWorkspacePage(
       }
 
       spawn(async move {
-        match get_notebook_detail(&nb_id, &ten, &tok).await {
+        let detail = get_notebook_detail(&nb_id, &ten, &tok).await;
+        if next_gen != *run_generation.peek() {
+          return;
+        }
+        match detail {
           Ok(detail) => {
             active_notebook.set(Some(detail.notebook));
             sources.set(detail.sources);
@@ -380,10 +392,14 @@ pub fn NotebookWorkspacePage(
             return;
           }
         }
-        if let Ok(arts) = list_notebook_artifacts(&nb_id, &ten, &tok).await {
+        if let Ok(arts) = list_notebook_artifacts(&nb_id, &ten, &tok).await
+          && next_gen == *run_generation.peek()
+        {
           artifacts.set(arts);
         }
-        if let Ok(msgs) = list_notebook_messages(&nb_id, &ten, &tok).await {
+        if let Ok(msgs) = list_notebook_messages(&nb_id, &ten, &tok).await
+          && next_gen == *run_generation.peek()
+        {
           ask_thread.set(msgs.into_iter().map(NotebookAskResponse::from).collect());
         }
       });
@@ -405,13 +421,26 @@ pub fn NotebookWorkspacePage(
       }
       let expected_gen = *run_generation.peek();
       spawn(async move {
-        sleep_ms(1200).await;
-        if *run_generation.peek() != expected_gen || *selected_notebook_id.peek() != nb_id {
-          return;
-        }
-        if let Ok(detail) = get_notebook_detail(&nb_id, &ten, &tok).await {
+        loop {
+          sleep_ms(1200).await;
+          if *run_generation.peek() != expected_gen {
+            return;
+          }
+          let Ok(detail) = get_notebook_detail(&nb_id, &ten, &tok).await else {
+            continue;
+          };
+          if *run_generation.peek() != expected_gen {
+            return;
+          }
+          let pending = detail
+            .sources
+            .iter()
+            .any(|s| matches!(s.status.as_str(), "pending" | "ingesting"));
           active_notebook.set(Some(detail.notebook));
           sources.set(detail.sources);
+          if !pending {
+            break;
+          }
         }
       });
     },
@@ -472,12 +501,18 @@ pub fn NotebookWorkspacePage(
   let watch_run = {
     let tok = api_token.clone();
     let ten = tenant_id();
-    move |nb_id: String, run_id: String, kind: String, initial_status: String| {
+    move |nb_id: String,
+          run_id: String,
+          kind: String,
+          initial_status: String,
+          params: serde_json::Value| {
       let mut list = tracked_runs();
       list.retain(|r| r.run_id != run_id);
       list.insert(
         0,
         TrackedGeneratorRun {
+          params,
+          failure: None,
           run_id: run_id.clone(),
           kind: kind.clone(),
           status: if initial_status.is_empty() {
@@ -489,178 +524,242 @@ pub fn NotebookWorkspacePage(
           total_cost_usd: 0.0,
         },
       );
-      list.truncate(8);
+      // Retain active jobs even when several batches overlap.
+      let mut finished = 0;
+      list.retain(|r| {
+        if !is_run_terminal(&r.status) {
+          return true;
+        }
+        finished += 1;
+        finished <= 8
+      });
       tracked_runs.set(list);
 
       let expected_gen = *run_generation.peek();
       let tok = tok.clone();
       let ten = ten.clone();
       spawn(async move {
-        let Ok(abort_handle) = SseAbortHandle::new() else {
-          return;
-        };
-        let sse_path = format!("/v1/runs/{}/events", encode_uri_component(&run_id));
-        let mut completed_nodes_set = HashSet::<String>::new();
-        let mut total_cost = 0.0_f64;
-        let rid_for_cb = run_id.clone();
-
-        let _ = stream_sse(&sse_path, &tok, &ten, &abort_handle, move |frame| {
-          if *run_generation.peek() != expected_gen {
-            return;
-          }
-          let Ok(val) = serde_json::from_str::<serde_json::Value>(&frame.data) else {
+        // SSE drives progress only. Confirm status independently, even if the
+        // server keeps the stream open or a proxy drops the last frame.
+        let (sse_id, sse_tok, sse_ten) = (run_id.clone(), tok.clone(), ten.clone());
+        let progress = spawn(async move {
+          let Ok(abort_handle) = SseAbortHandle::new() else {
             return;
           };
-          let kind_str = val
-            .get("kind")
-            .or_else(|| val.get("event"))
-            .and_then(|v| v.as_str())
-            .unwrap_or(frame.event.as_str());
-          let node_id = val
-            .get("node_id")
-            .or_else(|| val.get("payload").and_then(|p| p.get("node_id")))
-            .and_then(|v| v.as_str())
-            .map(ToString::to_string);
-          if matches!(
-            kind_str,
-            "node_succeeded" | "node_completed" | "node.completed" | "node_skipped"
-          ) && let Some(nid) = node_id
-          {
-            completed_nodes_set.insert(nid);
-          }
-          if let Some(cost) = val
-            .get("cost_usd")
-            .or_else(|| val.get("payload").and_then(|p| p.get("cost_usd")))
-            .and_then(|v| v.as_f64())
-            && cost.is_finite()
-          {
-            total_cost += cost;
-          }
-          let count = completed_nodes_set.len();
-          let mut cur = tracked_runs();
-          for item in &mut cur {
-            if item.run_id == rid_for_cb {
-              item.completed_nodes = count;
-              item.total_cost_usd = total_cost;
-            }
-          }
-          tracked_runs.set(cur);
-        })
-        .await;
+          let sse_path = format!("/v1/runs/{}/events", encode_uri_component(&sse_id));
+          let mut completed_nodes_set = HashSet::<String>::new();
+          let mut total_cost = 0.0_f64;
+          let rid_for_cb = sse_id.clone();
 
-        // Short poll GET /v1/runs/:id until terminal (runs.rs Y1.3 invariant).
-        for _ in 0..80 {
-          if *run_generation.peek() != expected_gen {
+          let _ = stream_sse(&sse_path, &sse_tok, &sse_ten, &abort_handle, move |frame| {
+            if *run_generation.peek() != expected_gen {
+              return;
+            }
+            let Ok(val) = serde_json::from_str::<serde_json::Value>(&frame.data) else {
+              return;
+            };
+            let kind_str = val
+              .get("kind")
+              .or_else(|| val.get("event"))
+              .and_then(|v| v.as_str())
+              .unwrap_or(frame.event.as_str());
+            let node_id = val
+              .get("node_id")
+              .or_else(|| val.get("payload").and_then(|p| p.get("node_id")))
+              .and_then(|v| v.as_str())
+              .map(ToString::to_string);
+            if matches!(
+              kind_str,
+              "node_succeeded" | "node_completed" | "node.completed" | "node_skipped"
+            ) && let Some(nid) = node_id
+            {
+              completed_nodes_set.insert(nid);
+            }
+            if let Some(cost) = val
+              .get("cost_usd")
+              .or_else(|| val.get("payload").and_then(|p| p.get("cost_usd")))
+              .and_then(|v| v.as_f64())
+              && cost.is_finite()
+            {
+              total_cost += cost;
+            }
+            let count = completed_nodes_set.len();
+            let mut cur = tracked_runs();
+            for item in &mut cur {
+              if item.run_id == rid_for_cb {
+                item.completed_nodes = count;
+                item.total_cost_usd = total_cost;
+              }
+            }
+            tracked_runs.set(cur);
+          })
+          .await;
+        });
+        let current = move || *run_generation.peek() == expected_gen;
+        let mut delay = 300;
+        loop {
+          if !current() {
+            progress.cancel();
             return;
           }
-          let Ok(summary) = get_run_status(&run_id, &ten, &tok).await else {
-            break;
+          let status = get_run_status(&run_id, &ten, &tok).await;
+          if !current() {
+            progress.cancel();
+            return;
+          }
+          let (status, failure) = match status {
+            Ok(summary) => (summary.status, summary.error),
+            Err(_) => ("reconnecting".into(), None),
           };
-          let mut cur = tracked_runs();
-          for item in &mut cur {
-            if item.run_id == run_id {
-              item.status = summary.status.clone();
-            }
+          if let Some(item) = tracked_runs
+            .write()
+            .iter_mut()
+            .find(|item| item.run_id == run_id)
+          {
+            item.status = status.clone();
+            item.failure = failure;
           }
-          tracked_runs.set(cur);
-
-          if is_run_terminal(&summary.status) {
-            if summary.status == "failed" {
-              let msg = summary.error.unwrap_or_else(|| "未知错误".to_string());
-              error_banner.set(Some(format!("生成任务 ({kind}) 失败：{msg}")));
-            } else if summary.status == "succeeded" || summary.status == "completed" {
-              notice_banner.set(Some(format!("「{kind}」成品已生成并自动挂载至右侧画廊。")));
+          if is_run_terminal(&status) {
+            progress.cancel();
+            if !matches!(status.as_str(), "succeeded" | "completed") {
+              return;
             }
             break;
           }
-          sleep_ms(120).await;
+          sleep_ms(delay).await;
+          delay = (delay * 2).min(3000);
         }
 
-        if *run_generation.peek() == expected_gen
-          && let Ok(arts) = list_notebook_artifacts(&nb_id, &ten, &tok).await
-        {
-          artifacts.set(arts);
+        // Persisting the notebook attachment can lag the run status.
+        for pause in [0, 200, 500, 1000, 2000, 4000, 8000] {
+          sleep_ms(pause).await;
+          if !current() {
+            return;
+          }
+          let files = list_notebook_artifacts(&nb_id, &ten, &tok).await;
+          if !current() {
+            return;
+          }
+          if let Ok(files) = files
+            && merge_run_files(&mut artifacts.write(), &run_id, files)
+          {
+            return;
+          }
         }
+        notice_banner.set(Some(format!(
+          "任务 {kind} 已完成，尚未找到文件，请刷新成品列表。"
+        )));
       });
     }
   };
 
-  // Launch a single Studio generator with current draft params
-  let launch_single_generator = {
+  let submit = {
     let tok = api_token.clone();
     let ten = tenant_id();
     let nb_id = selected_notebook_id();
     let scope = scoped_source_ids.clone();
-    let watch = watch_run.clone();
-    move |spec: &'static StudioGeneratorSpec, close_dialog: bool| {
-      if ready_count == 0 {
-        error_banner.set(Some("当前笔记本尚无「已就绪」资料分块。".to_string()));
+    use_callback(move |(items, batch): (Vec<NotebookPlannedItem>, bool)| {
+      if *batch_busy.peek() || generate_busy_kind.peek().is_some() || items.is_empty() {
         return;
       }
       if selected_ready_count == 0 {
-        error_banner.set(Some(
-          "请至少勾选一份「已就绪」资料来源参与生成。".to_string(),
-        ));
+        error_banner.set(Some("请先勾选至少一份可用资料。".into()));
         return;
       }
-      let drafts = param_drafts();
-      let params = match build_generator_params(spec, drafts.get(spec.kind)) {
-        Ok(p) => p,
+      let cost = match parse_cost_limit_usd_draft(&cost_limit_draft()) {
+        Ok(cost) => cost,
         Err(err) => {
           error_banner.set(Some(err));
           return;
         }
       };
-      let cost_opt = match parse_cost_limit_usd_draft(&cost_limit_draft()) {
-        Ok(v) => v,
-        Err(err) => {
-          error_banner.set(Some(err));
-          return;
-        }
+      let requests: Vec<_> = items
+        .iter()
+        .map(|item| serde_json::json!({"kind": item.kind, "params": item.params}))
+        .collect();
+      let mut body = if batch {
+        batch_busy.set(true);
+        serde_json::json!({"items": requests})
+      } else {
+        generate_busy_kind.set(Some(items[0].kind.clone()));
+        requests[0].clone()
       };
-      let mut body = serde_json::json!({
-        "kind": spec.kind,
-        "params": params,
-      });
-      if let Some(m) = body.as_object_mut() {
-        let mdl = model_name().trim().to_string();
-        if !mdl.is_empty() {
-          m.insert("model".to_string(), serde_json::json!(mdl));
-        }
-        if let Some(ids) = scope.clone() {
-          m.insert("source_ids".to_string(), serde_json::json!(ids));
-        }
-        if let Some(c) = cost_opt {
-          m.insert("cost_limit_usd".to_string(), serde_json::json!(c));
-        }
+      let model = model_name();
+      if !model.trim().is_empty() {
+        body["model"] = model.trim().into();
       }
-      let tok = tok.clone();
-      let ten = ten.clone();
-      let nb_id = nb_id.clone();
-      let mut watch = watch.clone();
-      let kind_str = spec.kind.to_string();
-      expanded_kind.set(kind_str.clone());
-      generate_busy_kind.set(Some(kind_str.clone()));
+      if let Some(ids) = &scope {
+        body["source_ids"] = serde_json::json!(ids);
+      }
+      if let Some(cost) = cost {
+        body["cost_limit_usd"] = cost.into();
+      }
+      let (tok, ten, nb_id) = (tok.clone(), ten.clone(), nb_id.clone());
+      let mut watch = watch_run.clone();
+      let generation = *run_generation.peek();
       error_banner.set(None);
-      if close_dialog {
-        config_dialog_kind.set(None);
-      }
+      notice_banner.set(None);
       spawn(async move {
-        match generate_notebook(&nb_id, &body, &ten, &tok).await {
-          Ok(started) => {
-            watch(
-              nb_id.clone(),
-              started.run_id,
-              spec.kind.to_string(),
-              started.status.unwrap_or_else(|| "running".to_string()),
-            );
-          }
-          Err(err) => error_banner.set(Some(format!("启动生成器失败：{err}"))),
+        let result = if batch {
+          generate_notebook_batch(&nb_id, &body, &ten, &tok)
+            .await
+            .map(|batch| batch.runs)
+        } else {
+          generate_notebook(&nb_id, &body, &ten, &tok)
+            .await
+            .map(|run| vec![run])
+        };
+        if generation != *run_generation.peek() {
+          return;
         }
+        batch_busy.set(false);
         generate_busy_kind.set(None);
+        match result {
+          Ok(runs) => {
+            for (run, item) in runs.into_iter().zip(items) {
+              watch(
+                nb_id.clone(),
+                run.run_id,
+                item.kind,
+                run.status.unwrap_or_else(|| "queued".into()),
+                item.params,
+              );
+            }
+          }
+          Err(err) => error_banner.set(Some(format!("生成失败：{err}"))),
+        }
       });
-    }
+    })
   };
+
+  let draft_items = move |kinds: Vec<String>| -> Result<Vec<NotebookPlannedItem>, String> {
+    let drafts = param_drafts.read();
+    kinds
+      .into_iter()
+      .map(|kind| {
+        let spec = find_studio_generator(&kind).ok_or_else(|| format!("不支持的格式 {kind}"))?;
+        let params = build_generator_params(spec, drafts.get(&kind))?;
+        Ok(NotebookPlannedItem {
+          kind,
+          params: params.into(),
+          reason: None,
+        })
+      })
+      .collect()
+  };
+  let launch_single_generator =
+    move |spec: &'static StudioGeneratorSpec, close_dialog: bool| match draft_items(vec![
+      spec.kind.to_string(),
+    ]) {
+      Ok(items) => {
+        expanded_kind.set(spec.kind.into());
+        if close_dialog {
+          config_dialog_kind.set(None);
+        }
+        submit.call((items, false));
+      }
+      Err(err) => error_banner.set(Some(err)),
+    };
 
   // Filtered artifacts (newest first)
   let all_artifacts = artifacts();
@@ -2094,78 +2193,9 @@ pub fn NotebookWorkspacePage(
                       class: "h-7 px-2.5 text-xs".to_string(),
                       disabled: batch_busy(),
                       "data-testid": "studio-batch-launch-btn",
-                      onclick: {
-                        let tok = api_token.clone();
-                        let ten = tenant_id();
-                        let nb_id = selected_notebook_id();
-                        let scope = scoped_source_ids.clone();
-                        let watch = watch_run.clone();
-                        move |_| {
-                          if selected_ready_count == 0 {
-                            error_banner.set(Some("请至少勾选一份「已就绪」资料来源参与批量生成。".to_string()));
-                            return;
-                          }
-                          let cost_opt = match parse_cost_limit_usd_draft(&cost_limit_draft()) {
-                            Ok(v) => v,
-                            Err(err) => {
-                              error_banner.set(Some(err));
-                              return;
-                            }
-                          };
-                          let drafts = param_drafts();
-                          let mut items = Vec::new();
-                          for kind in batch_selected_kinds() {
-                            if let Some(spec) = find_studio_generator(&kind) {
-                              match build_generator_params(spec, drafts.get(spec.kind)) {
-                                Ok(params) => items.push(serde_json::json!({ "kind": spec.kind, "params": params })),
-                                Err(err) => {
-                                  error_banner.set(Some(err));
-                                  return;
-                                }
-                              }
-                            }
-                          }
-                          let mut body = serde_json::json!({ "items": items });
-                          if let Some(m) = body.as_object_mut() {
-                            let mdl = model_name().trim().to_string();
-                            if !mdl.is_empty() {
-                              m.insert("model".to_string(), serde_json::json!(mdl));
-                            }
-                            if let Some(ids) = scope.clone() {
-                              m.insert("source_ids".to_string(), serde_json::json!(ids));
-                            }
-                            if let Some(c) = cost_opt {
-                              m.insert("cost_limit_usd".to_string(), serde_json::json!(c));
-                            }
-                          }
-                          let tok = tok.clone();
-                          let ten = ten.clone();
-                          let nb_id = nb_id.clone();
-                          let mut watch = watch.clone();
-                          batch_busy.set(true);
-                          spawn(async move {
-                            match generate_notebook_batch(&nb_id, &body, &ten, &tok).await {
-                              Ok(batch) => {
-                                let kinds: Vec<String> = batch.runs.iter().map(|r| r.kind.clone()).collect();
-                                for r in batch.runs {
-                                  watch(
-                                    nb_id.clone(),
-                                    r.run_id,
-                                    r.kind,
-                                    r.status.unwrap_or_else(|| "running".to_string()),
-                                  );
-                                }
-                                notice_banner.set(Some(format!(
-                                  "已批量提交 {} 项生成任务（{}）。",
-                                  kinds.len(),
-                                  kinds.join("、")
-                                )));
-                              }
-                              Err(err) => error_banner.set(Some(format!("批量生成失败：{err}"))),
-                            }
-                            batch_busy.set(false);
-                          });
-                        }
+                      onclick: move |_| match draft_items(batch_selected_kinds()) {
+                        Ok(items) => submit.call((items, true)),
+                        Err(err) => error_banner.set(Some(err)),
                       },
                       if batch_busy() {
                         "批量提交中…"
@@ -2197,7 +2227,7 @@ pub fn NotebookWorkspacePage(
                         let is_busy = generate_busy_kind().as_deref() == Some(kind);
                         let accent = studio_tile_accent(kind);
                         let spec_ref: &'static StudioGeneratorSpec = spec;
-                        let mut launch = launch_single_generator.clone();
+                        let mut launch = launch_single_generator;
                         rsx! {
                           div {
                             key: "{kind}",
@@ -2304,7 +2334,7 @@ pub fn NotebookWorkspacePage(
                           let is_busy = generate_busy_kind().as_deref() == Some(kind);
                           let accent = studio_tile_accent(kind);
                           let spec_ref: &'static StudioGeneratorSpec = spec;
-                          let mut launch = launch_single_generator.clone();
+                          let mut launch = launch_single_generator;
                           rsx! {
                             div {
                               key: "{kind}",
@@ -2457,65 +2487,8 @@ pub fn NotebookWorkspacePage(
                           disabled: batch_busy() || plan.items.is_empty(),
                           "data-testid": "studio-plan-execute-btn",
                           onclick: {
-                            let tok = api_token.clone();
-                            let ten = tenant_id();
-                            let nb_id = selected_notebook_id();
-                            let scope = scoped_source_ids.clone();
-                            let plan_items = plan.items.clone();
-                            let watch = watch_run.clone();
-                            move |_| {
-                              let cost_opt = match parse_cost_limit_usd_draft(&cost_limit_draft()) {
-                                Ok(v) => v,
-                                Err(err) => {
-                                  error_banner.set(Some(err));
-                                  return;
-                                }
-                              };
-                              let items: Vec<serde_json::Value> = plan_items
-                                .iter()
-                                .map(|it| serde_json::json!({ "kind": it.kind, "params": it.params }))
-                                .collect();
-                              let mut body = serde_json::json!({ "items": items });
-                              if let Some(m) = body.as_object_mut() {
-                                let mdl = model_name().trim().to_string();
-                                if !mdl.is_empty() {
-                                  m.insert("model".to_string(), serde_json::json!(mdl));
-                                }
-                                if let Some(ids) = scope.clone() {
-                                  m.insert("source_ids".to_string(), serde_json::json!(ids));
-                                }
-                                if let Some(c) = cost_opt {
-                                  m.insert("cost_limit_usd".to_string(), serde_json::json!(c));
-                                }
-                              }
-                              let tok = tok.clone();
-                              let ten = ten.clone();
-                              let nb_id = nb_id.clone();
-                              let mut watch = watch.clone();
-                              batch_busy.set(true);
-                              spawn(async move {
-                                match generate_notebook_batch(&nb_id, &body, &ten, &tok).await {
-                                  Ok(batch) => {
-                                    let kinds: Vec<String> = batch.runs.iter().map(|r| r.kind.clone()).collect();
-                                    for r in batch.runs {
-                                      watch(
-                                        nb_id.clone(),
-                                        r.run_id,
-                                        r.kind,
-                                        r.status.unwrap_or_else(|| "running".to_string()),
-                                      );
-                                    }
-                                    notice_banner.set(Some(format!(
-                                      "已按规划批量提交 {} 项生成任务（{}）。",
-                                      kinds.len(),
-                                      kinds.join("、")
-                                    )));
-                                  }
-                                  Err(err) => error_banner.set(Some(format!("批量执行规划失败：{err}"))),
-                                }
-                                batch_busy.set(false);
-                              });
-                            }
+                            let items = plan.items.clone();
+                            move |_| submit.call((items.clone(), true))
                           },
                           "一键执行"
                         }
@@ -2540,12 +2513,12 @@ pub fn NotebookWorkspacePage(
                 // ── Live Generator Runs Queue ──
                 if !tracked_runs().is_empty() {
                   div { class: "rounded-lg border border-border bg-background/80 p-2.5 space-y-1.5", "data-testid": "tracked-generator-runs",
-                    div { class: "text-xs font-semibold", "正在追踪的生成任务" }
+                    div { class: "text-xs font-semibold", "制作进度" }
                     for run in tracked_runs() {
                       div { key: "{run.run_id}", class: "flex flex-wrap items-center justify-between gap-2 text-xs rounded border border-border/60 bg-card px-2 py-1.5",
                         div { class: "flex items-center gap-1.5 min-w-0",
-                          Badge { variant: BadgeVariant::Secondary, "{run.kind}" }
-                          span { class: "font-mono text-[10px] text-muted-foreground truncate", "{run.run_id}" }
+                          span { title: "{run.run_id}", {find_studio_generator(&run.kind).map(|spec| spec.short_title).unwrap_or(&run.kind)} }
+
                         }
                         div { class: "flex items-center gap-1.5 text-[11px] shrink-0",
                           span { "节点 {run.completed_nodes}" }
@@ -2554,8 +2527,24 @@ pub fn NotebookWorkspacePage(
                           }
                           Badge {
                             variant: if run.status == "failed" { BadgeVariant::Destructive } else { BadgeVariant::Outline },
-                            "{run.status}"
+                            "{run_status_label(&run.status)}"
                           }
+                          if matches!(run.status.as_str(), "failed" | "cancelled" | "canceled") {
+                            Button {
+                              variant: ButtonVariant::Outline, size: ButtonSize::Sm,
+                              disabled: generate_busy_kind().is_some() || batch_busy(),
+                              "data-testid": "retry-{run.run_id}",
+                              title: "按当前资料、模型和预算重试此项",
+                              onclick: {
+                                let item = NotebookPlannedItem { kind: run.kind.clone(), params: run.params.clone(), reason: None };
+                                move |_| submit.call((vec![item.clone()], false))
+                              },
+                              "重试"
+                            }
+                          }
+                        }
+                        if let Some(failure) = &run.failure {
+                          p { class: "w-full text-destructive break-words", "{failure}" }
                         }
                       }
                     }
@@ -2877,7 +2866,7 @@ pub fn NotebookWorkspacePage(
               let kind = spec.kind;
               let accent = studio_tile_accent(kind);
               let is_busy = generate_busy_kind().as_deref() == Some(kind);
-              let mut launch = launch_single_generator.clone();
+              let mut launch = launch_single_generator;
               let cur_focus = param_drafts()
                 .get(kind)
                 .and_then(|m| m.get("focus"))
