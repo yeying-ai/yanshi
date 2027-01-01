@@ -29,7 +29,6 @@ use chrono::{DateTime, Utc};
 use futures::stream::StreamExt;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
-use tokio_stream::wrappers::{BroadcastStream, errors::BroadcastStreamRecvError};
 use tokio_util::io::ReaderStream;
 use tower_http::cors::CorsLayer;
 use uuid::Uuid;
@@ -2765,30 +2764,27 @@ async fn stream_events(
 
   let backfill_stream = futures::stream::iter(backfill);
 
-  let live_stream = if already_done {
-    futures::future::Either::Left(futures::stream::empty())
-  } else {
-    let clauses_live = clauses;
-    let stream = BroadcastStream::new(rx)
-      .filter_map(move |item| {
-        let out = match item {
-          Ok(ev) if ev.seq > last_backfill_seq => Some(ev),
-          Ok(_) | Err(BroadcastStreamRecvError::Lagged(_)) => None,
-        };
-        futures::future::ready(out)
-      })
-      .scan(false, |terminated, ev| {
-        if *terminated {
-          return futures::future::ready(None);
+  // Drop the receiver as soon as we yield the terminal event. A scan
+  // would need one more broadcast to observe that it should stop.
+  let live_stream = futures::stream::unfold((!already_done).then_some(rx), move |rx| async move {
+    let mut rx = rx?;
+    loop {
+      match rx.recv().await {
+        Ok(ev) => {
+          let done = is_terminal_event_kind(&ev.kind);
+          if ev.seq > last_backfill_seq {
+            return Some((ev, (!done).then_some(rx)));
+          }
+          if done {
+            return None;
+          }
         }
-        if is_terminal_event_kind(&ev.kind) {
-          *terminated = true;
-        }
-        futures::future::ready(Some(ev))
-      })
-      .filter(move |ev| futures::future::ready(matches_local_event(ev, &clauses_live)));
-    futures::future::Either::Right(stream)
-  };
+        Err(broadcast::error::RecvError::Lagged(_)) => continue,
+        Err(broadcast::error::RecvError::Closed) => return None,
+      }
+    }
+  })
+  .filter(move |ev| futures::future::ready(matches_local_event(ev, &clauses)));
 
   let merged = backfill_stream.chain(live_stream).map(|ev| {
     let json = serde_json::to_string(&ev).unwrap_or_else(|_| "{}".to_string());
@@ -4743,6 +4739,73 @@ nodes:
         .and_then(|v| v.to_str().ok()),
       Some("application/wasm")
     );
+  }
+
+  #[tokio::test]
+  async fn live_events_end_on_terminal_frame_without_another_broadcast() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = LocalEngineState::new(tmp.path().to_owned());
+    for (kind, status) in [
+      ("workflow.completed", "succeeded"),
+      ("workflow.failed", "failed"),
+      ("workflow.cancelled", "cancelled"),
+    ] {
+      let id = Uuid::new_v4();
+      state.register_imported_run(ImportedRunRegistration {
+        run_id: id,
+        tenant_id: "default".into(),
+        workflow: "test".into(),
+        run_dir: tmp.path().to_owned(),
+        notebook_id: Uuid::new_v4(),
+        notebook_kind: "quiz".into(),
+        artifacts: vec![],
+      });
+      state.lock_runs().get_mut(&id).unwrap().record.status = "running".into();
+      let subscribe = |after_seq, filter| {
+        stream_events(
+          State(state.clone()),
+          HeaderMap::new(),
+          RoutePath(id),
+          Query(EventsQuery { after_seq, filter }),
+        )
+      };
+      let live = subscribe(None, None).await;
+      let filtered = subscribe(None, Some("kind=node.completed".into())).await;
+      {
+        let mut guard = state.lock_runs();
+        let entry = guard.get_mut(&id).unwrap();
+        for (seq, event_kind) in [(0, "node.completed"), (1, kind)] {
+          let event = LocalStreamedEvent {
+            run_id: id,
+            seq,
+            kind: event_kind.into(),
+            payload: serde_json::json!({}),
+            ts: Utc::now(),
+          };
+          entry.events.push(event.clone());
+          entry.tx.send(event).unwrap();
+        }
+        entry.record.status = status.into();
+      }
+      for (response, nodes, terminals) in [
+        (live, 1, 1),
+        (filtered, 1, 0),
+        (subscribe(Some(0), None).await, 0, 1),
+        (subscribe(Some(1), None).await, 0, 0),
+      ] {
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = tokio::time::timeout(
+          Duration::from_secs(1),
+          axum::body::to_bytes(response.into_body(), 4096),
+        )
+        .await
+        .expect("SSE must end while sender is alive")
+        .unwrap();
+        let body = std::str::from_utf8(&bytes).unwrap();
+        assert_eq!(body.matches("node.completed").count(), nodes);
+        assert_eq!(body.matches(kind).count(), terminals);
+      }
+    }
   }
 
   #[tokio::test]
