@@ -2,14 +2,18 @@
 //!
 //! Features:
 //! - Deterministic left-to-right topological column layout with vertical centering.
-//! - Smooth cubic-Bezier SVG edges with color-coded live telemetry, condition dashed
-//!   edges, edge labels, arrowheads, and click-to-select + disconnect.
-//! - Pan (background pointer drag), zoom (+/- / Fit / 100%), and bottom-right MiniMap.
+//! - Free-drag node cards with live-updating cubic-Bezier SVG edges, edge labels,
+//!   arrowheads, and click-to-select + disconnect.
+//! - Smooth canvas pan (background drag + two-finger trackpad / wheel scroll),
+//!   cursor-anchored zoom (pinch / Ctrl+wheel / +/- / Reset), and interactive
+//!   bottom-right MiniMap with live viewport frame.
 //! - Editable mode: click-to-connect source→target ports, 27-item categorized node
 //!   palette with auto-chain option, and node deletion.
 
 use std::collections::{HashMap, HashSet};
 
+use dioxus::html::geometry::WheelDelta;
+use dioxus::html::input_data::MouseButton;
 use dioxus::prelude::*;
 use dioxus_shadcn::{Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Checkbox};
 
@@ -23,6 +27,140 @@ const ROW_HEIGHT: f64 = 164.0;
 const NODE_W: f64 = 248.0;
 const NODE_H: f64 = 112.0;
 const WORLD_PAD: f64 = 64.0;
+const ZOOM_MIN: f64 = 0.30;
+const ZOOM_MAX: f64 = 2.00;
+const INIT_PAN_X: f64 = 24.0;
+const INIT_PAN_Y: f64 = 76.0;
+const DRAG_THRESHOLD_PX: f64 = 4.0;
+
+#[derive(Clone, Debug, PartialEq)]
+struct NodeDragState {
+  node_id: String,
+  start_client_x: f64,
+  start_client_y: f64,
+  start_offset_x: f64,
+  start_offset_y: f64,
+  moved: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct CanvasDragState {
+  start_client_x: f64,
+  start_client_y: f64,
+  start_pan_x: f64,
+  start_pan_y: f64,
+  moved: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct CanvasViewportRect {
+  left: f64,
+  top: f64,
+  width: f64,
+  height: f64,
+}
+
+impl Default for CanvasViewportRect {
+  fn default() -> Self {
+    Self {
+      left: 0.0,
+      top: 0.0,
+      width: 760.0,
+      height: 560.0,
+    }
+  }
+}
+
+fn wheel_delta_px(delta: WheelDelta) -> (f64, f64) {
+  match delta {
+    WheelDelta::Pixels(v) => (v.x, v.y),
+    WheelDelta::Lines(v) => (v.x * 24.0, v.y * 24.0),
+    WheelDelta::Pages(v) => (v.x * 240.0, v.y * 240.0),
+  }
+}
+
+fn apply_zoom_around(
+  old_zoom: f64,
+  new_zoom: f64,
+  pan_x: f64,
+  pan_y: f64,
+  anchor_x: f64,
+  anchor_y: f64,
+) -> (f64, f64) {
+  let ratio = new_zoom / old_zoom.max(0.01);
+  (
+    anchor_x - (anchor_x - pan_x) * ratio,
+    anchor_y - (anchor_y - pan_y) * ratio,
+  )
+}
+
+fn center_viewport_on_node(
+  node_x: f64,
+  node_y: f64,
+  zoom: f64,
+  viewport_w: f64,
+  viewport_h: f64,
+) -> (f64, f64) {
+  (
+    viewport_w / 2.0 - (node_x + NODE_W / 2.0) * zoom,
+    viewport_h / 2.0 - (node_y + NODE_H / 2.0) * zoom,
+  )
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct WorldBounds {
+  x: f64,
+  y: f64,
+  width: f64,
+  height: f64,
+}
+
+fn apply_node_offsets(
+  base_positions: &HashMap<String, (f64, f64)>,
+  offsets: &HashMap<String, (f64, f64)>,
+) -> (HashMap<String, (f64, f64)>, WorldBounds) {
+  let mut resolved = HashMap::with_capacity(base_positions.len());
+  let mut min_x = f64::INFINITY;
+  let mut min_y = f64::INFINITY;
+  let mut max_x = f64::NEG_INFINITY;
+  let mut max_y = f64::NEG_INFINITY;
+
+  for (id, &(bx, by)) in base_positions {
+    let (ox, oy) = offsets.get(id).copied().unwrap_or((0.0, 0.0));
+    let x = bx + ox;
+    let y = by + oy;
+    resolved.insert(id.clone(), (x, y));
+    min_x = min_x.min(x);
+    min_y = min_y.min(y);
+    max_x = max_x.max(x + NODE_W);
+    max_y = max_y.max(y + NODE_H);
+  }
+
+  if !min_x.is_finite() {
+    return (
+      resolved,
+      WorldBounds {
+        x: 0.0,
+        y: 0.0,
+        width: WORLD_PAD * 2.0 + NODE_W,
+        height: WORLD_PAD * 2.0 + NODE_H,
+      },
+    );
+  }
+  let vb_x = (min_x - WORLD_PAD).min(0.0);
+  let vb_y = (min_y - WORLD_PAD).min(0.0);
+  let vb_w = ((max_x + WORLD_PAD) - vb_x).max(WORLD_PAD * 2.0 + NODE_W);
+  let vb_h = ((max_y + WORLD_PAD) - vb_y).max(WORLD_PAD * 2.0 + NODE_H);
+  (
+    resolved,
+    WorldBounds {
+      x: vb_x,
+      y: vb_y,
+      width: vb_w,
+      height: vb_h,
+    },
+  )
+}
 
 struct NodePaletteStyle {
   label_suffix: &'static str,
@@ -209,6 +347,7 @@ pub fn WorkflowGraphCanvas(
   #[props(default)] on_delete_node: Option<EventHandler<String>>,
 ) -> Element {
   let mut palette_open = use_signal(|| false);
+  let mut help_open = use_signal(|| false);
   let mut palette_category = use_signal(|| NODE_PALETTE_CATEGORIES[0].to_string());
   let mut chain_after_selected = use_signal(|| true);
   let mut selected_edge = use_signal(|| None::<(String, String)>);
@@ -216,17 +355,21 @@ pub fn WorkflowGraphCanvas(
 
   // Viewport transform: pan (px) + zoom scale (auto-scaled so 3-4 column DAGs fit cleanly).
   let init_zoom = if levels.len() >= 4 {
-    0.60_f64
+    0.65_f64
   } else if levels.len() >= 3 {
-    0.66_f64
+    0.72_f64
   } else {
-    0.88_f64
+    0.90_f64
   };
   let mut zoom = use_signal(move || init_zoom);
-  let mut pan_x = use_signal(|| 6.0_f64);
-  let mut pan_y = use_signal(|| 24.0_f64);
-  let mut dragging = use_signal(|| false);
-  let mut drag_origin = use_signal(|| (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64));
+  let mut pan_x = use_signal(|| INIT_PAN_X);
+  let mut pan_y = use_signal(|| INIT_PAN_Y);
+  let mut canvas_drag = use_signal(|| None::<CanvasDragState>);
+  let mut node_drag = use_signal(|| None::<NodeDragState>);
+  let mut node_offsets = use_signal(HashMap::<String, (f64, f64)>::new);
+  let mut suppress_next_click = use_signal(|| false);
+  let mut canvas_el = use_signal(|| None::<std::rc::Rc<MountedData>>);
+  let mut viewport_rect = use_signal(CanvasViewportRect::default);
 
   if nodes.is_empty() {
     return rsx! {
@@ -263,65 +406,198 @@ pub fn WorkflowGraphCanvas(
     .map(|(i, id)| (id.as_str(), i))
     .collect();
 
-  let (positions, world_w, world_h) = compute_dag_layout(&nodes, &levels);
+  let (base_positions, world_w, world_h) = compute_dag_layout(&nodes, &levels);
+  let cur_offsets = node_offsets();
+  let (positions, bounds) = apply_node_offsets(&base_positions, &cur_offsets);
+  let (vb_x, vb_y, vb_w, vb_h) = (bounds.x, bounds.y, bounds.width, bounds.height);
+  let has_custom_offsets = base_positions.keys().any(|id| {
+    cur_offsets
+      .get(id)
+      .is_some_and(|&(ox, oy)| ox.abs() > 0.5 || oy.abs() > 0.5)
+  });
   let palette_items: Vec<_> = node_palette()
     .into_iter()
     .filter(|item| item.category == palette_category())
     .collect();
 
-  let zoom_pct = (zoom() * 100.0).round() as i32;
+  let cur_zoom = zoom();
+  let cur_pan_x = pan_x();
+  let cur_pan_y = pan_y();
+  let zoom_pct = (cur_zoom * 100.0).round() as i32;
   let cur_selected_edge = selected_edge();
   let cur_connecting = connecting_from();
+  let active_drag_node_id = node_drag().map(|d| d.node_id);
+  let is_grabbing = canvas_drag().is_some() || active_drag_node_id.is_some();
+  let canvas_cursor = if is_grabbing {
+    "cursor-grabbing"
+  } else {
+    "cursor-grab"
+  };
+  let grid_step = (20.0 * cur_zoom).clamp(10.0, 40.0);
+  let canvas_bg_style = format!(
+    "background-image: radial-gradient(circle, rgba(148,163,184,0.38) 1.1px, transparent 1.1px); \
+     background-size: {grid_step:.1}px {grid_step:.1}px; \
+     background-position: {cur_pan_x:.1}px {cur_pan_y:.1}px;"
+  );
+
+  let refresh_viewport_rect = move || {
+    if let Some(el) = canvas_el.peek().clone() {
+      spawn(async move {
+        if let Ok(rect) = el.get_client_rect().await
+          && rect.size.width > 10.0
+          && rect.size.height > 10.0
+        {
+          viewport_rect.set(CanvasViewportRect {
+            left: rect.origin.x,
+            top: rect.origin.y,
+            width: rect.size.width,
+            height: rect.size.height,
+          });
+        }
+      });
+    }
+  };
+
+  let cur_vp = viewport_rect();
+  let mm_vp_x = -cur_pan_x / cur_zoom.max(0.01);
+  let mm_vp_y = -cur_pan_y / cur_zoom.max(0.01);
+  let mm_vp_w = cur_vp.width / cur_zoom.max(0.01);
+  let mm_vp_h = cur_vp.height / cur_zoom.max(0.01);
 
   rsx! {
     div {
-      class: "relative h-full w-full overflow-clip bg-muted/20 select-none",
-      style: "background-image: radial-gradient(circle, rgba(148,163,184,0.38) 1.1px, transparent 1.1px); background-size: 20px 20px;",
+      class: "relative h-full w-full overflow-clip bg-muted/20 select-none {canvas_cursor}",
+      style: "{canvas_bg_style}",
       "data-testid": "workflow-graph-canvas",
+      onmounted: move |ev: MountedEvent| {
+        let el = ev.data();
+        canvas_el.set(Some(el.clone()));
+        spawn(async move {
+          if let Ok(rect) = el.get_client_rect().await
+            && rect.size.width > 10.0
+            && rect.size.height > 10.0
+          {
+            viewport_rect.set(CanvasViewportRect {
+              left: rect.origin.x,
+              top: rect.origin.y,
+              width: rect.size.width,
+              height: rect.size.height,
+            });
+          }
+        });
+      },
+      onmouseenter: move |_| refresh_viewport_rect(),
       onmousedown: move |ev: MouseEvent| {
+        if !ev
+          .trigger_button()
+          .is_none_or(|b| matches!(b, MouseButton::Primary | MouseButton::Auxiliary))
+        {
+          return;
+        }
         // Start panning when dragging on canvas background
         let coords = ev.client_coordinates();
-        dragging.set(true);
-        drag_origin.set((coords.x, coords.y, pan_x(), pan_y()));
+        canvas_drag.set(Some(CanvasDragState {
+          start_client_x: coords.x,
+          start_client_y: coords.y,
+          start_pan_x: pan_x(),
+          start_pan_y: pan_y(),
+          moved: false,
+        }));
       },
       onmousemove: move |ev: MouseEvent| {
-        if dragging() {
-          let coords = ev.client_coordinates();
-          let (sx, sy, px, py) = drag_origin();
-          pan_x.set(px + (coords.x - sx));
-          pan_y.set(py + (coords.y - sy));
+        let coords = ev.client_coordinates();
+        let cur_node_drag = node_drag.peek().clone();
+        if let Some(mut drag) = cur_node_drag {
+          let dx_screen = coords.x - drag.start_client_x;
+          let dy_screen = coords.y - drag.start_client_y;
+          if !drag.moved && dx_screen.hypot(dy_screen) >= DRAG_THRESHOLD_PX {
+            drag.moved = true;
+          }
+          if drag.moved {
+            let z = zoom().max(0.1);
+            node_offsets.write().insert(
+              drag.node_id.clone(),
+              (drag.start_offset_x + dx_screen / z, drag.start_offset_y + dy_screen / z),
+            );
+            node_drag.set(Some(drag));
+          }
+          return;
+        }
+        let cur_canvas_drag = *canvas_drag.peek();
+        if let Some(mut drag) = cur_canvas_drag {
+          let dx = coords.x - drag.start_client_x;
+          let dy = coords.y - drag.start_client_y;
+          if !drag.moved && dx.hypot(dy) >= DRAG_THRESHOLD_PX {
+            drag.moved = true;
+          }
+          pan_x.set(drag.start_pan_x + dx);
+          pan_y.set(drag.start_pan_y + dy);
+          canvas_drag.set(Some(drag));
         }
       },
-      onmouseup: move |_| dragging.set(false),
-      onmouseleave: move |_| dragging.set(false),
+      onmouseup: move |_| {
+        if let Some(drag) = node_drag.take()
+          && drag.moved
+        {
+          suppress_next_click.set(true);
+        }
+        if let Some(drag) = canvas_drag.take()
+          && drag.moved
+        {
+          suppress_next_click.set(true);
+        }
+      },
+      onmouseleave: move |_| {
+        node_drag.set(None);
+        canvas_drag.set(None);
+      },
+      onwheel: move |ev: WheelEvent| {
+        ev.prevent_default();
+        let (dx, dy) = wheel_delta_px(ev.delta());
+        let mods = ev.modifiers();
+        if mods.ctrl() || mods.meta() {
+          let old_z = zoom();
+          let factor = (-dy * 0.004).exp().clamp(0.82, 1.22);
+          let new_z = (old_z * factor).clamp(ZOOM_MIN, ZOOM_MAX);
+          let vp = viewport_rect();
+          let coords = ev.client_coordinates();
+          let anchor_x = if vp.width > 10.0 {
+            (coords.x - vp.left).clamp(0.0, vp.width)
+          } else {
+            vp.width / 2.0
+          };
+          let anchor_y = if vp.height > 10.0 {
+            (coords.y - vp.top).clamp(0.0, vp.height)
+          } else {
+            vp.height / 2.0
+          };
+          let (nx, ny) = apply_zoom_around(old_z, new_z, pan_x(), pan_y(), anchor_x, anchor_y);
+          zoom.set(new_z);
+          pan_x.set(nx);
+          pan_y.set(ny);
+        } else {
+          pan_x.set(pan_x() - dx);
+          pan_y.set(pan_y() - dy);
+        }
+      },
       onclick: move |_| {
+        if suppress_next_click() {
+          suppress_next_click.set(false);
+          return;
+        }
         selected_edge.set(None);
         if connecting_from.peek().is_some() {
           connecting_from.set(None);
         }
       },
 
-      // Top-left legend & connection status hint
-      div {
-        class: "absolute top-2.5 left-2.5 z-20 flex flex-wrap items-center gap-2 rounded-md border border-border bg-card/90 backdrop-blur px-2.5 py-1 text-[11px] text-muted-foreground shadow-xs",
-        onclick: move |ev| ev.stop_propagation(),
-        span { class: "inline-flex items-center gap-1",
-          span { class: "inline-block w-3 h-0.5 bg-slate-400" }
-          "数据映射边"
-        }
-        span { class: "inline-flex items-center gap-1",
-          span { class: "inline-block w-3 border-t-2 border-dashed border-amber-500" }
-          "run_if 条件边"
-        }
-        span { class: "inline-flex items-center gap-1",
-          span { class: "inline-block w-2 h-2 rounded-full bg-rose-500" }
-          if editable {
-            "点右端口连线 · 点红点设断点"
-          } else {
-            "点右上圆点设执行前断点"
-          }
-        }
-        if let Some(src) = cur_connecting.clone() {
+      // Contextual connection mode banner (only shown while actively connecting two ports)
+      if let Some(src) = cur_connecting.clone() {
+        div {
+          class: "absolute top-2.5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 rounded-full border border-primary/40 bg-card/95 backdrop-blur px-3 py-1 text-xs text-foreground shadow-sm cursor-default",
+          onmousedown: move |ev| ev.stop_propagation(),
+          onwheel: move |ev| ev.stop_propagation(),
+          onclick: move |ev| ev.stop_propagation(),
           Badge { variant: BadgeVariant::Default, class: "text-[11px]".to_string(),
             "正在从 #{src} 连线：请点击目标节点左端口（点空白取消）"
           }
@@ -331,9 +607,11 @@ pub fn WorkflowGraphCanvas(
       // Top-right visual DAG builder controls (editable mode)
       if editable {
         div {
-          class: "absolute top-2.5 right-2.5 z-20 flex flex-col items-end gap-2",
+          class: "absolute top-2.5 right-2.5 z-20 flex flex-col items-end gap-2 cursor-default",
+          onmousedown: move |ev| ev.stop_propagation(),
+          onwheel: move |ev| ev.stop_propagation(),
           onclick: move |ev| ev.stop_propagation(),
-          div { class: "flex items-center gap-1.5 rounded-md border border-border bg-card/95 backdrop-blur p-1 shadow-xs",
+          div { class: "flex items-center gap-1 rounded-lg border border-border bg-card/95 backdrop-blur p-1 shadow-xs",
             if let (Some((from_id, to_id)), Some(disc_cb)) = (cur_selected_edge.clone(), on_disconnect_edge) {
               {
                 let f_clk = from_id.clone();
@@ -342,13 +620,13 @@ pub fn WorkflowGraphCanvas(
                   Button {
                     variant: ButtonVariant::Destructive,
                     size: ButtonSize::Sm,
-                    class: "h-7 px-2 text-xs".to_string(),
+                    class: "h-7 px-2 text-xs gap-1".to_string(),
                     "data-testid": "canvas-disconnect-edge-btn",
                     onclick: move |_| {
                       disc_cb.call((f_clk.clone(), t_clk.clone()));
                       selected_edge.set(None);
                     },
-                    "✂ 断开 {from_id} → {to_id}"
+                    "断开 {from_id} → {to_id}"
                   }
                 }
               }
@@ -361,10 +639,21 @@ pub fn WorkflowGraphCanvas(
                     Button {
                       variant: ButtonVariant::Ghost,
                       size: ButtonSize::Sm,
-                      class: "h-7 px-2 text-xs text-destructive hover:text-destructive".to_string(),
+                      class: "h-7 px-2 text-xs gap-1 text-destructive hover:text-destructive".to_string(),
                       "data-testid": "canvas-delete-node-btn",
                       onclick: move |_| del_cb.call(sel_clk.clone()),
-                      "🗑 删除 #{sel_id}"
+                      svg {
+                        width: "12",
+                        height: "12",
+                        view_box: "0 0 24 24",
+                        fill: "none",
+                        stroke: "currentColor",
+                        stroke_width: "1.75",
+                        stroke_linecap: "round",
+                        stroke_linejoin: "round",
+                        path { d: "M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" }
+                      }
+                      "删除 #{sel_id}"
                     }
                   }
                 }
@@ -374,10 +663,10 @@ pub fn WorkflowGraphCanvas(
               Button {
                 variant: ButtonVariant::Primary,
                 size: ButtonSize::Sm,
-                class: "h-7 px-2.5 text-xs".to_string(),
+                class: "h-7 px-2.5 text-xs gap-1".to_string(),
                 "data-testid": "canvas-open-palette-btn",
                 onclick: move |_| palette_open.set(!palette_open()),
-                if palette_open() { "✕ 收起组件库" } else { "+ 添加节点" }
+                if palette_open() { "收起组件库" } else { "+ 添加节点" }
               }
             }
           }
@@ -620,6 +909,7 @@ pub fn WorkflowGraphCanvas(
             let style = node_type_style(&node.node_type);
             let ring = status_ring_class(telemetry.status, is_sel);
             let nid_click = node.id.clone();
+            let nid_drag = node.id.clone();
             let nid_bp = node.id.clone();
             let nid_in = node.id.clone();
             let nid_out = node.id.clone();
@@ -627,17 +917,49 @@ pub fn WorkflowGraphCanvas(
             let is_connect_target = cur_connecting
               .as_deref()
               .is_some_and(|src| src != node.id.as_str());
+            let is_node_dragging = active_drag_node_id.as_deref() == Some(node.id.as_str());
+            let drag_cls = if is_node_dragging {
+              "cursor-grabbing shadow-xl ring-2 ring-primary/50 z-30"
+            } else {
+              "cursor-grab active:cursor-grabbing"
+            };
 
             rsx! {
               div {
                 key: "node-{node.id}",
-                class: "absolute rounded-lg border bg-card p-2.5 transition-shadow flex flex-col justify-between cursor-pointer {ring}",
+                class: "absolute rounded-lg border bg-card p-2.5 transition-shadow flex flex-col justify-between {drag_cls} {ring}",
                 style: "left: {nx}px; top: {ny}px; width: {NODE_W}px; min-height: {NODE_H}px;",
                 "data-testid": "dag-node-{node.id}",
                 "data-status": "{telemetry.status.label()}",
-                onmousedown: move |ev| ev.stop_propagation(),
+                onmousedown: move |ev: MouseEvent| {
+                  ev.stop_propagation();
+                  if !ev
+                    .trigger_button()
+                    .is_none_or(|b| b == MouseButton::Primary)
+                  {
+                    return;
+                  }
+                  let coords = ev.client_coordinates();
+                  let (ox, oy) = node_offsets
+                    .peek()
+                    .get(&nid_drag)
+                    .copied()
+                    .unwrap_or((0.0, 0.0));
+                  node_drag.set(Some(NodeDragState {
+                    node_id: nid_drag.clone(),
+                    start_client_x: coords.x,
+                    start_client_y: coords.y,
+                    start_offset_x: ox,
+                    start_offset_y: oy,
+                    moved: false,
+                  }));
+                },
                 onclick: move |ev| {
                   ev.stop_propagation();
+                  if suppress_next_click() {
+                    suppress_next_click.set(false);
+                    return;
+                  }
                   let pending_src = connecting_from.peek().clone();
                   if editable
                     && let Some(src) = pending_src
@@ -658,10 +980,11 @@ pub fn WorkflowGraphCanvas(
                   "data-testid": "port-in-{node.id}",
                   title: if is_connect_target { "点击完成连线到此节点" } else { "上游输入端口" },
                   class: if is_connect_target {
-                    "absolute -left-2 top-1/2 -translate-y-1/2 w-4 h-4 rounded-full border-2 border-primary bg-primary/20 hover:scale-125 transition-transform"
+                    "absolute -left-2 top-1/2 -translate-y-1/2 w-4 h-4 rounded-full border-2 border-primary bg-primary/20 hover:scale-125 transition-transform cursor-pointer"
                   } else {
-                    "absolute -left-1.5 top-1/2 -translate-y-1/2 w-3 h-3 rounded-full border-2 border-border bg-card"
+                    "absolute -left-1.5 top-1/2 -translate-y-1/2 w-3 h-3 rounded-full border-2 border-border bg-card cursor-pointer"
                   },
+                  onmousedown: move |ev| ev.stop_propagation(),
                   onclick: move |ev| {
                     ev.stop_propagation();
                     let pending_src = connecting_from.peek().clone();
@@ -692,10 +1015,11 @@ pub fn WorkflowGraphCanvas(
                     "aria-pressed": has_bp.to_string(),
                     title: if has_bp { "已设执行前断点（点击移除）" } else { "点击设置执行前断点" },
                     class: if has_bp {
-                      "w-4 h-4 rounded-full border border-rose-600 bg-rose-500 flex items-center justify-center shrink-0"
+                      "w-4 h-4 rounded-full border border-rose-600 bg-rose-500 flex items-center justify-center shrink-0 cursor-pointer"
                     } else {
-                      "w-4 h-4 rounded-full border border-border bg-muted/60 hover:border-rose-400 flex items-center justify-center shrink-0"
+                      "w-4 h-4 rounded-full border border-border bg-muted/60 hover:border-rose-400 flex items-center justify-center shrink-0 cursor-pointer"
                     },
+                    onmousedown: move |ev| ev.stop_propagation(),
                     onclick: move |ev| {
                       ev.stop_propagation();
                       on_toggle_breakpoint.call(nid_bp.clone());
@@ -749,12 +1073,13 @@ pub fn WorkflowGraphCanvas(
                   "data-testid": "port-out-{node.id}",
                   title: if editable { "点击从本节点发起连线到下游节点" } else { "下游输出端口" },
                   class: if is_connect_source {
-                    "absolute -right-2 top-1/2 -translate-y-1/2 w-4 h-4 rounded-full border-2 border-primary bg-primary scale-125 transition-transform"
+                    "absolute -right-2 top-1/2 -translate-y-1/2 w-4 h-4 rounded-full border-2 border-primary bg-primary scale-125 transition-transform cursor-pointer"
                   } else if editable {
-                    "absolute -right-1.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full border-2 border-primary/70 bg-card hover:bg-primary hover:scale-125 transition-transform"
+                    "absolute -right-1.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full border-2 border-primary/70 bg-card hover:bg-primary hover:scale-125 transition-transform cursor-pointer"
                   } else {
-                    "absolute -right-1.5 top-1/2 -translate-y-1/2 w-3 h-3 rounded-full border-2 border-border bg-card"
+                    "absolute -right-1.5 top-1/2 -translate-y-1/2 w-3 h-3 rounded-full border-2 border-border bg-card cursor-pointer"
                   },
+                  onmousedown: move |ev| ev.stop_propagation(),
                   onclick: move |ev| {
                     ev.stop_propagation();
                     if editable && on_connect_nodes.is_some() {
@@ -772,49 +1097,121 @@ pub fn WorkflowGraphCanvas(
         }
       }
 
-      // Bottom-left Zoom & Fit Controls
+      // Bottom-left Zoom, Fit & Collapsible Legend/Help Popover
       div {
-        class: "absolute bottom-2.5 left-2.5 z-20 flex items-center gap-1 rounded-md border border-border bg-card/95 backdrop-blur p-1 shadow-xs",
+        class: "absolute bottom-2.5 left-2.5 z-20 flex flex-col items-start gap-1.5 cursor-default",
+        onmousedown: move |ev| ev.stop_propagation(),
+        onwheel: move |ev| ev.stop_propagation(),
         onclick: move |ev| ev.stop_propagation(),
-        Button {
-          variant: ButtonVariant::Ghost,
-          size: ButtonSize::Sm,
-          class: "h-6 w-6 p-0 text-xs".to_string(),
-          "data-testid": "canvas-zoom-out",
-          onclick: move |_| zoom.set((zoom() - 0.12).clamp(0.35, 1.8)),
-          "−"
+        if help_open() {
+          div {
+            class: "w-64 rounded-lg border border-border bg-card/95 backdrop-blur p-3 shadow-lg space-y-2 text-[11px] text-muted-foreground",
+            "data-testid": "canvas-help-popover",
+            div { class: "flex items-center justify-between text-xs font-medium text-foreground",
+              span { "画布图例与快捷操作" }
+              button {
+                r#type: "button",
+                class: "text-muted-foreground hover:text-foreground cursor-pointer",
+                onclick: move |_| help_open.set(false),
+                "✕"
+              }
+            }
+            div { class: "space-y-1.5 pt-1 border-t border-border/60",
+              div { class: "flex items-center gap-2",
+                span { class: "inline-block w-4 h-0.5 bg-slate-400 shrink-0" }
+                span { "实线：数据映射 / 依赖边" }
+              }
+              div { class: "flex items-center gap-2",
+                span { class: "inline-block w-4 border-t-2 border-dashed border-amber-500 shrink-0" }
+                span { "虚线：run_if 条件守卫边" }
+              }
+              div { class: "flex items-center gap-2",
+                span { class: "inline-block w-2.5 h-2.5 rounded-full bg-rose-500 shrink-0 ml-0.5" }
+                span { "红点：点击节点右上圆点设执行前断点" }
+              }
+            }
+            div { class: "space-y-1 pt-1.5 border-t border-border/60 leading-relaxed",
+              p { "• 拖拽空白处平移，拖拽卡片调整位置" }
+              p { "• 触控板双指平移，捏合或 ⌘+滚轮 缩放" }
+              if editable {
+                p { "• 点节点右端口再点下游左端口即可连线" }
+              }
+            }
+          }
         }
-        span { class: "text-[11px] font-mono w-10 text-center text-muted-foreground", "{zoom_pct}%" }
-        Button {
-          variant: ButtonVariant::Ghost,
-          size: ButtonSize::Sm,
-          class: "h-6 w-6 p-0 text-xs".to_string(),
-          "data-testid": "canvas-zoom-in",
-          onclick: move |_| zoom.set((zoom() + 0.12).clamp(0.35, 1.8)),
-          "+"
-        }
-        Button {
-          variant: ButtonVariant::Ghost,
-          size: ButtonSize::Sm,
-          class: "h-6 px-2 text-[11px]".to_string(),
-          "data-testid": "canvas-fit-view",
-          onclick: move |_| {
-            zoom.set(init_zoom);
-            pan_x.set(6.0);
-            pan_y.set(24.0);
-          },
-          "复位"
+        div { class: "flex items-center gap-1 rounded-lg border border-border bg-card/95 backdrop-blur p-1 shadow-xs",
+          Button {
+            variant: ButtonVariant::Ghost,
+            size: ButtonSize::Sm,
+            class: "h-6 w-6 p-0 text-xs".to_string(),
+            "data-testid": "canvas-zoom-out",
+            onclick: move |_| {
+              let old_z = zoom();
+              let new_z = (old_z - 0.12).clamp(ZOOM_MIN, ZOOM_MAX);
+              let vp = viewport_rect();
+              let (nx, ny) =
+                apply_zoom_around(old_z, new_z, pan_x(), pan_y(), vp.width / 2.0, vp.height / 2.0);
+              zoom.set(new_z);
+              pan_x.set(nx);
+              pan_y.set(ny);
+            },
+            "−"
+          }
+          span { class: "text-[11px] font-mono w-10 text-center text-muted-foreground", "{zoom_pct}%" }
+          Button {
+            variant: ButtonVariant::Ghost,
+            size: ButtonSize::Sm,
+            class: "h-6 w-6 p-0 text-xs".to_string(),
+            "data-testid": "canvas-zoom-in",
+            onclick: move |_| {
+              let old_z = zoom();
+              let new_z = (old_z + 0.12).clamp(ZOOM_MIN, ZOOM_MAX);
+              let vp = viewport_rect();
+              let (nx, ny) =
+                apply_zoom_around(old_z, new_z, pan_x(), pan_y(), vp.width / 2.0, vp.height / 2.0);
+              zoom.set(new_z);
+              pan_x.set(nx);
+              pan_y.set(ny);
+            },
+            "+"
+          }
+          Button {
+            variant: ButtonVariant::Ghost,
+            size: ButtonSize::Sm,
+            class: "h-6 px-2 text-[11px]".to_string(),
+            "data-testid": "canvas-fit-view",
+            onclick: move |_| {
+              zoom.set(init_zoom);
+              pan_x.set(INIT_PAN_X);
+              pan_y.set(INIT_PAN_Y);
+              node_offsets.write().clear();
+            },
+            if has_custom_offsets { "复位布局" } else { "复位" }
+          }
+          div { class: "h-4 w-px bg-border/80 mx-0.5" }
+          Button {
+            variant: if help_open() { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
+            size: ButtonSize::Sm,
+            class: "h-6 w-6 p-0 text-muted-foreground hover:text-foreground".to_string(),
+            "data-testid": "canvas-help-btn",
+            title: "画布图例与操作说明".to_string(),
+            "aria-label": "画布图例与操作说明".to_string(),
+            onclick: move |_| help_open.set(!help_open()),
+            "?"
+          }
         }
       }
 
-      // Bottom-right Compact SVG MiniMap
+      // Bottom-right Compact SVG MiniMap with live viewport frame & click-to-center
       div {
-        class: "absolute bottom-2.5 right-2.5 z-20 rounded-md border border-border bg-card/90 backdrop-blur p-1.5 shadow-xs",
+        class: "absolute bottom-2.5 right-2.5 z-20 rounded-md border border-border bg-card/90 backdrop-blur p-1.5 shadow-xs cursor-default",
+        onmousedown: move |ev| ev.stop_propagation(),
+        onwheel: move |ev| ev.stop_propagation(),
         onclick: move |ev| ev.stop_propagation(),
         svg {
-          width: "136",
-          height: "74",
-          view_box: "0 0 {world_w} {world_h}",
+          width: "152",
+          height: "80",
+          view_box: "{vb_x:.1} {vb_y:.1} {vb_w:.1} {vb_h:.1}",
           for node in &nodes {
             {
               let &(nx, ny) = positions.get(&node.id).unwrap_or(&(0.0, 0.0));
@@ -833,12 +1230,31 @@ pub fn WorkflowGraphCanvas(
                   height: "{NODE_H}",
                   rx: "16",
                   fill: "{fill}",
-                  opacity: if selected_node_id.as_deref() == Some(node.id.as_str()) { "1" } else { "0.65" },
+                  opacity: if selected_node_id.as_deref() == Some(node.id.as_str()) { "1" } else { "0.68" },
                   class: "cursor-pointer",
-                  onclick: move |_| on_select_node.call(nid_jump.clone()),
+                  onclick: move |_| {
+                    let vp = viewport_rect();
+                    let (target_x, target_y) =
+                      center_viewport_on_node(nx, ny, zoom(), vp.width, vp.height);
+                    pan_x.set(target_x);
+                    pan_y.set(target_y);
+                    on_select_node.call(nid_jump.clone());
+                  },
                 }
               }
             }
+          }
+          // Live viewport indicator frame
+          rect {
+            class: "pointer-events-none",
+            x: "{mm_vp_x:.1}",
+            y: "{mm_vp_y:.1}",
+            width: "{mm_vp_w:.1}",
+            height: "{mm_vp_h:.1}",
+            rx: "20",
+            fill: "rgba(37, 99, 235, 0.10)",
+            stroke: "#2563eb",
+            stroke_width: "{(vb_w / 110.0).clamp(6.0, 28.0):.1}",
           }
         }
       }
@@ -862,5 +1278,52 @@ mod tests {
     let x1 = pos["core_outline"].0;
     let x2 = pos["assemble_handout"].0;
     assert!(x0 < x1 && x1 < x2);
+  }
+
+  #[test]
+  fn apply_node_offsets_updates_positions_and_minimap_bounds() {
+    let insp = inspect_yaml_locally(INSTANT_STEP_DEBUG_YAML);
+    let (base, _, _) = compute_dag_layout(&insp.nodes, &insp.levels);
+    let orig = base["normalize_brief"];
+    let mut offsets = HashMap::new();
+    offsets.insert("normalize_brief".to_string(), (-140.0, 95.0));
+
+    let (resolved, bounds) = apply_node_offsets(&base, &offsets);
+    let moved = resolved["normalize_brief"];
+    assert!((moved.0 - (orig.0 - 140.0)).abs() < 1e-6);
+    assert!((moved.1 - (orig.1 + 95.0)).abs() < 1e-6);
+    assert!(bounds.x <= moved.0 - WORLD_PAD + 1e-6);
+    assert!(bounds.y <= 0.0);
+    assert!(bounds.width > NODE_W * 2.0);
+    assert!(bounds.height > NODE_H);
+  }
+
+  #[test]
+  fn apply_zoom_around_preserves_anchor_world_point() {
+    let old_z = 0.65;
+    let new_z = 1.05;
+    let pan_x = 24.0;
+    let pan_y = 76.0;
+    let anchor_x = 320.0;
+    let anchor_y = 240.0;
+
+    let world_before_x = (anchor_x - pan_x) / old_z;
+    let world_before_y = (anchor_y - pan_y) / old_z;
+    let (new_pan_x, new_pan_y) = apply_zoom_around(old_z, new_z, pan_x, pan_y, anchor_x, anchor_y);
+    let world_after_x = (anchor_x - new_pan_x) / new_z;
+    let world_after_y = (anchor_y - new_pan_y) / new_z;
+
+    assert!((world_before_x - world_after_x).abs() < 1e-6);
+    assert!((world_before_y - world_after_y).abs() < 1e-6);
+  }
+
+  #[test]
+  fn center_viewport_on_node_places_node_center_in_viewport_middle() {
+    let zoom = 0.75;
+    let (px, py) = center_viewport_on_node(1000.0, 200.0, zoom, 800.0, 600.0);
+    let screen_center_x = px + (1000.0 + NODE_W / 2.0) * zoom;
+    let screen_center_y = py + (200.0 + NODE_H / 2.0) * zoom;
+    assert!((screen_center_x - 400.0).abs() < 1e-6);
+    assert!((screen_center_y - 300.0).abs() < 1e-6);
   }
 }

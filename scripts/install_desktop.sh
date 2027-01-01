@@ -65,10 +65,7 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
 fi
 
 if [[ "$DO_BUILD" -eq 1 ]]; then
-  log "Building Dioxus 0.7 Studio Web UI bundle (yanshi-ui-dx/dist/public)"
-  "${REPO_DIR}/yanshi-ui-dx/scripts/build.sh"
-  ok "Built Dioxus UI bundle"
-  log "Building release macOS bundle (${APP_NAME})"
+  log "Building release macOS bundle (${APP_NAME}) with Dioxus 0.7 Web UI"
   (cd "${REPO_DIR}/yanshi-desktop" && cargo tauri build --bundles app)
   ok "Built ${APP_NAME}"
 fi

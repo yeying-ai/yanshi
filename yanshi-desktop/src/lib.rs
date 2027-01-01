@@ -91,11 +91,11 @@ fn position_is_on_any_monitor(app: &tauri::App, x: i32, y: i32) -> bool {
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn resolve_desktop_webview_url(api_base: &str) -> Result<WebviewUrl, Box<dyn std::error::Error>> {
-  if cfg!(feature = "custom-protocol") {
-    return Ok(WebviewUrl::App("index.html".into()));
-  }
-  // Default desktop route: loopback `/ui/studio`, which serves the built Dioxus
-  // WASM bundle (`yanshi-ui-dx/dist/public`) under strict CSP.
+  // Always serve the Dioxus 0.7 WASM Studio bundle from the embedded loopback
+  // engine at `http://127.0.0.1:<port>/ui/studio`. In packaged `custom-protocol`
+  // releases, `local_engine` reads the assets embedded by `tauri::generate_context!()`
+  // via `app.asset_resolver()`, keeping `--base-path ui` asset URLs, same-origin
+  // API/SSE calls, and strict CSP identical across `.app`, `--web`, and `yanshi-server`.
   let studio_url: tauri::Url = format!("{api_base}/ui/studio").parse()?;
   Ok(WebviewUrl::External(studio_url))
 }
@@ -112,8 +112,24 @@ pub fn run() {
           err.into()
         })?;
 
+      #[cfg(feature = "custom-protocol")]
+      let embedded_ui_assets: Option<local_engine::EmbeddedUiAssetLookup> = {
+        let app_handle = app.handle().clone();
+        Some(Arc::new(move |rel_path: &str| {
+          app_handle
+            .asset_resolver()
+            .get(rel_path.to_string())
+            .map(|asset| asset.bytes)
+        }))
+      };
+      #[cfg(not(feature = "custom-protocol"))]
+      let embedded_ui_assets: Option<local_engine::EmbeddedUiAssetLookup> = None;
+
       let (api_base, api_token, engine_state) = tauri::async_runtime::block_on(
-        local_engine::start_authenticated_loopback_engine_with_state(Some(base_dir.clone())),
+        local_engine::start_authenticated_loopback_engine_with_assets(
+          Some(base_dir.clone()),
+          embedded_ui_assets,
+        ),
       )
       .map_err(|err| -> Box<dyn std::error::Error> {
         tracing::error!(error = %err, "failed to start embedded loopback engine");

@@ -4,8 +4,8 @@
   "version": "0.1.0",
   "identifier": "io.yanshi.studio",
   "build": {
-    "beforeDevCommand": "../yanshi-ui-dx/scripts/build.sh",
-    "beforeBuildCommand": "../yanshi-ui-dx/scripts/build.sh",
+    "beforeDevCommand": "./yanshi-ui-dx/scripts/build.sh",
+    "beforeBuildCommand": "./yanshi-ui-dx/scripts/build.sh",
     "frontendDist": "../yanshi-ui-dx/dist/public"
   },
   "app": {

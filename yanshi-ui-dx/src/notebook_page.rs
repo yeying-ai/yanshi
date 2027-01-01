@@ -26,19 +26,182 @@ use crate::deliverable_viewer::{
 use crate::notebook_api::{
   MAX_STUDIO_BATCH_ITEMS, Notebook, NotebookArtifact, NotebookAskResponse, NotebookChunk,
   NotebookDeliverable, NotebookPlanResponse, NotebookSearchHit, NotebookSource, ParamFieldKind,
-  STUDIO_GENERATORS, StudioGeneratorSpec, TrackedGeneratorRun, ask_notebook,
-  build_ask_history_payload, build_generator_params, build_initial_generator_drafts,
+  REPORT_PRESETS, STUDIO_GENERATORS, StudioGeneratorSpec, TrackedGeneratorRun, apply_report_preset,
+  ask_notebook, build_ask_history_payload, build_generator_params, build_initial_generator_drafts,
   clear_notebook_messages, create_notebook, create_notebook_source, delete_notebook,
   delete_notebook_artifact, delete_notebook_source, encode_base64, export_notebook_bundle,
-  format_ask_result_as_note_text, generate_notebook, generate_notebook_batch, get_chunk,
-  get_notebook_detail, get_run_status, get_source_chunks, import_notebook_bundle, is_run_terminal,
-  list_notebook_artifacts, list_notebook_messages, list_notebooks, notebook_artifact_to_media_item,
-  parse_cost_limit_usd_draft, patch_notebook_source, plan_notebook, rename_notebook,
-  resolve_scoped_source_ids, retry_notebook_source, search_notebook, source_status_label,
+  find_studio_generator, format_ask_result_as_note_text, generate_notebook,
+  generate_notebook_batch, get_chunk, get_notebook_detail, get_run_status, get_source_chunks,
+  import_notebook_bundle, is_run_terminal, list_notebook_artifacts, list_notebook_messages,
+  list_notebooks, notebook_artifact_to_media_item, parse_cost_limit_usd_draft,
+  patch_notebook_source, plan_notebook, rename_notebook, resolve_scoped_source_ids,
+  retry_notebook_source, search_notebook, source_status_label,
 };
 
 const NB_TENANT_STORAGE_KEY: &str = "yanshi.ui.tenantId";
 const NB_MODEL_STORAGE_KEY: &str = "yanshi.studio.modelOverride";
+
+fn studio_tile_accent(kind: &str) -> &'static str {
+  match kind {
+    "audio_overview" => "bg-blue-500/12 text-blue-600 dark:text-blue-400",
+    "slides" => "bg-pink-500/12 text-pink-600 dark:text-pink-400",
+    "video_overview" => "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400",
+    "mindmap" => "bg-indigo-500/12 text-indigo-600 dark:text-indigo-400",
+    "report" => "bg-fuchsia-500/12 text-fuchsia-600 dark:text-fuchsia-400",
+    "flashcards" => "bg-amber-500/12 text-amber-600 dark:text-amber-400",
+    "quiz" => "bg-cyan-500/12 text-cyan-600 dark:text-cyan-400",
+    "infographic" => "bg-orange-500/12 text-orange-600 dark:text-orange-400",
+    "data_table" => "bg-teal-500/12 text-teal-600 dark:text-teal-400",
+    "illustrated_slides" => "bg-rose-500/12 text-rose-600 dark:text-rose-400",
+    "tech_slides_video" => "bg-violet-500/12 text-violet-600 dark:text-violet-400",
+    "debate_podcast_show" => "bg-sky-500/12 text-sky-600 dark:text-sky-400",
+    _ => "bg-primary/10 text-primary",
+  }
+}
+
+fn render_studio_icon(kind: &str) -> Element {
+  match kind {
+    "audio_overview" | "debate_podcast_show" => rsx! {
+      svg {
+        class: "w-4 h-4",
+        view_box: "0 0 24 24",
+        fill: "none",
+        stroke: "currentColor",
+        stroke_width: "2",
+        stroke_linecap: "round",
+        stroke_linejoin: "round",
+        path { d: "M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3" }
+      }
+    },
+    "slides" | "illustrated_slides" => rsx! {
+      svg {
+        class: "w-4 h-4",
+        view_box: "0 0 24 24",
+        fill: "none",
+        stroke: "currentColor",
+        stroke_width: "2",
+        stroke_linecap: "round",
+        stroke_linejoin: "round",
+        rect { x: "2", y: "3", width: "20", height: "14", rx: "2" }
+        line { x1: "8", y1: "21", x2: "16", y2: "21" }
+        line { x1: "12", y1: "17", x2: "12", y2: "21" }
+      }
+    },
+    "video_overview" | "tech_slides_video" => rsx! {
+      svg {
+        class: "w-4 h-4",
+        view_box: "0 0 24 24",
+        fill: "none",
+        stroke: "currentColor",
+        stroke_width: "2",
+        stroke_linecap: "round",
+        stroke_linejoin: "round",
+        path { d: "m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5" }
+        rect { x: "2", y: "6", width: "14", height: "12", rx: "2" }
+      }
+    },
+    "mindmap" => rsx! {
+      svg {
+        class: "w-4 h-4",
+        view_box: "0 0 24 24",
+        fill: "none",
+        stroke: "currentColor",
+        stroke_width: "2",
+        stroke_linecap: "round",
+        stroke_linejoin: "round",
+        rect { x: "3", y: "9", width: "5", height: "6", rx: "1" }
+        rect { x: "16", y: "3", width: "5", height: "5", rx: "1" }
+        rect { x: "16", y: "10", width: "5", height: "5", rx: "1" }
+        rect { x: "16", y: "17", width: "5", height: "5", rx: "1" }
+        path { d: "M8 12h4m0-6.5h4m-4 6.5h4m-4 7h4M12 5.5v13.5" }
+      }
+    },
+    "report" => rsx! {
+      svg {
+        class: "w-4 h-4",
+        view_box: "0 0 24 24",
+        fill: "none",
+        stroke: "currentColor",
+        stroke_width: "2",
+        stroke_linecap: "round",
+        stroke_linejoin: "round",
+        path { d: "M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" }
+        path { d: "M14 2v4a2 2 0 0 0 2 2h4" }
+        path { d: "M10 9H8" }
+        path { d: "M16 13H8" }
+        path { d: "M16 17H8" }
+      }
+    },
+    "flashcards" => rsx! {
+      svg {
+        class: "w-4 h-4",
+        view_box: "0 0 24 24",
+        fill: "none",
+        stroke: "currentColor",
+        stroke_width: "2",
+        stroke_linecap: "round",
+        stroke_linejoin: "round",
+        rect { x: "2", y: "6", width: "14", height: "14", rx: "2" }
+        path { d: "M8 6V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-2" }
+      }
+    },
+    "quiz" => rsx! {
+      svg {
+        class: "w-4 h-4",
+        view_box: "0 0 24 24",
+        fill: "none",
+        stroke: "currentColor",
+        stroke_width: "2",
+        stroke_linecap: "round",
+        stroke_linejoin: "round",
+        circle { cx: "12", cy: "12", r: "10" }
+        path { d: "M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" }
+        line { x1: "12", y1: "17", x2: "12.01", y2: "17" }
+      }
+    },
+    "infographic" => rsx! {
+      svg {
+        class: "w-4 h-4",
+        view_box: "0 0 24 24",
+        fill: "none",
+        stroke: "currentColor",
+        stroke_width: "2",
+        stroke_linecap: "round",
+        stroke_linejoin: "round",
+        line { x1: "18", y1: "20", x2: "18", y2: "10" }
+        line { x1: "12", y1: "20", x2: "12", y2: "4" }
+        line { x1: "6", y1: "20", x2: "6", y2: "14" }
+      }
+    },
+    "data_table" => rsx! {
+      svg {
+        class: "w-4 h-4",
+        view_box: "0 0 24 24",
+        fill: "none",
+        stroke: "currentColor",
+        stroke_width: "2",
+        stroke_linecap: "round",
+        stroke_linejoin: "round",
+        rect { x: "3", y: "3", width: "18", height: "18", rx: "2" }
+        line { x1: "3", y1: "9", x2: "21", y2: "9" }
+        line { x1: "3", y1: "15", x2: "21", y2: "15" }
+        line { x1: "9", y1: "3", x2: "9", y2: "21" }
+      }
+    },
+    _ => rsx! {
+      svg {
+        class: "w-4 h-4",
+        view_box: "0 0 24 24",
+        fill: "none",
+        stroke: "currentColor",
+        stroke_width: "2",
+        stroke_linecap: "round",
+        stroke_linejoin: "round",
+        polygon { points: "12 2 15 9 22 9 16 14 18 21 12 17 6 21 8 14 2 9 9 9 12 2" }
+      }
+    },
+  }
+}
 
 #[component]
 pub fn NotebookWorkspacePage(
@@ -80,9 +243,9 @@ pub fn NotebookWorkspacePage(
   let mut zip_busy = use_signal(|| false);
 
   // Pane sizes & collapse state
-  let mut left_pct = use_signal(|| 28.0_f64);
+  let mut left_pct = use_signal(|| 26.0_f64);
   let mut center_pct = use_signal(|| 38.0_f64);
-  let mut right_pct = use_signal(|| 34.0_f64);
+  let mut right_pct = use_signal(|| 36.0_f64);
   let mut left_collapsed = use_signal(|| false);
   let mut right_collapsed = use_signal(|| false);
 
@@ -123,11 +286,13 @@ pub fn NotebookWorkspacePage(
   let mut clear_ask_busy = use_signal(|| false);
   let mut save_ask_busy = use_signal(|| false);
 
-  // Center pane: AI Studio Plan & 12 Generators & live runs
+  // Right pane: Studio Quick-Launch, AI Plan, live runs & Artifacts gallery
   let mut plan_goal_draft = use_signal(String::new);
   let mut plan_busy = use_signal(|| false);
   let mut studio_plan = use_signal(|| None::<NotebookPlanResponse>);
   let mut expanded_kind = use_signal(|| "report".to_string());
+  let mut config_dialog_kind = use_signal(|| None::<String>);
+  let mut show_advanced_generators = use_signal(|| false);
   let mut param_drafts = use_signal(build_initial_generator_drafts);
   let mut generate_busy_kind = use_signal(|| None::<String>);
   let mut batch_selected_kinds = use_signal(Vec::<String>::new);
@@ -416,6 +581,83 @@ pub fn NotebookWorkspacePage(
         {
           artifacts.set(arts);
         }
+      });
+    }
+  };
+
+  // Launch a single Studio generator with current draft params
+  let launch_single_generator = {
+    let tok = api_token.clone();
+    let ten = tenant_id();
+    let nb_id = selected_notebook_id();
+    let scope = scoped_source_ids.clone();
+    let watch = watch_run.clone();
+    move |spec: &'static StudioGeneratorSpec, close_dialog: bool| {
+      if ready_count == 0 {
+        error_banner.set(Some("当前笔记本尚无「已就绪」资料分块。".to_string()));
+        return;
+      }
+      if selected_ready_count == 0 {
+        error_banner.set(Some(
+          "请至少勾选一份「已就绪」资料来源参与生成。".to_string(),
+        ));
+        return;
+      }
+      let drafts = param_drafts();
+      let params = match build_generator_params(spec, drafts.get(spec.kind)) {
+        Ok(p) => p,
+        Err(err) => {
+          error_banner.set(Some(err));
+          return;
+        }
+      };
+      let cost_opt = match parse_cost_limit_usd_draft(&cost_limit_draft()) {
+        Ok(v) => v,
+        Err(err) => {
+          error_banner.set(Some(err));
+          return;
+        }
+      };
+      let mut body = serde_json::json!({
+        "kind": spec.kind,
+        "params": params,
+      });
+      if let Some(m) = body.as_object_mut() {
+        let mdl = model_name().trim().to_string();
+        if !mdl.is_empty() {
+          m.insert("model".to_string(), serde_json::json!(mdl));
+        }
+        if let Some(ids) = scope.clone() {
+          m.insert("source_ids".to_string(), serde_json::json!(ids));
+        }
+        if let Some(c) = cost_opt {
+          m.insert("cost_limit_usd".to_string(), serde_json::json!(c));
+        }
+      }
+      let tok = tok.clone();
+      let ten = ten.clone();
+      let nb_id = nb_id.clone();
+      let mut watch = watch.clone();
+      let kind_str = spec.kind.to_string();
+      expanded_kind.set(kind_str.clone());
+      generate_busy_kind.set(Some(kind_str.clone()));
+      error_banner.set(None);
+      if close_dialog {
+        config_dialog_kind.set(None);
+      }
+      spawn(async move {
+        match generate_notebook(&nb_id, &body, &ten, &tok).await {
+          Ok(started) => {
+            watch(
+              nb_id.clone(),
+              started.run_id,
+              spec.kind.to_string(),
+              started.status.unwrap_or_else(|| "running".to_string()),
+            );
+          }
+          Err(err) => error_banner.set(Some(format!("启动生成器失败：{err}"))),
+        }
+        generate_busy_kind.set(None);
       });
     }
   };
@@ -892,9 +1134,9 @@ pub fn NotebookWorkspacePage(
             onclick: move |_| {
               left_collapsed.set(false);
               right_collapsed.set(false);
-              left_pct.set(28.0);
+              left_pct.set(26.0);
               center_pct.set(38.0);
-              right_pct.set(34.0);
+              right_pct.set(36.0);
             },
             "重置分栏"
           }
@@ -1531,6 +1773,7 @@ pub fn NotebookWorkspacePage(
                                         .or_default()
                                         .insert("focus".to_string(), snippet_focus.clone());
                                       param_drafts.set(drafts);
+                                      config_dialog_kind.set(Some(kind.clone()));
                                       notice_banner.set(Some(format!("已将该段落设为「{kind}」生成器的聚焦主题。")));
                                     },
                                     "设为焦点"
@@ -1557,7 +1800,7 @@ pub fn NotebookWorkspacePage(
                 on_resize: move |delta: f64| {
                   let (next_left, next_center) = resizable_resize_pair(
                     ResizablePanelState::new(left_pct(), 16.0, 50.0),
-                    ResizablePanelState::new(center_pct(), 24.0, 70.0),
+                    ResizablePanelState::new(eff_center, 24.0, 100.0),
                     delta,
                   );
                   left_pct.set(next_left.size);
@@ -1566,381 +1809,170 @@ pub fn NotebookWorkspacePage(
               }
             }
 
-            // ══════════════ CENTER PANE: Grounded Ask + AI Studio ═════════════
+            // ══════════════ CENTER PANE: Grounded Ask Chat ════════════════════
             ResizablePanel {
               size: eff_center,
               min_size: 24.0,
-              max_size: 80.0,
-              class: "flex flex-col h-full bg-background".to_string(),
+              max_size: 100.0,
+              class: "flex-1 flex flex-col h-full bg-background overflow-hidden".to_string(),
               "data-testid": "notebook-center-pane",
-              div { class: "flex-1 overflow-y-auto p-3 space-y-4",
-                // ── Grounded Ask Card (Phase 2B) ──
-                Card {
-                  CardHeader { class: "p-3 pb-2".to_string(),
-                    div { class: "flex items-center justify-between gap-2",
-                      div {
-                        CardTitle { class: "text-sm".to_string(), "源接地多轮问答（Grounded Ask）" }
-                        CardDescription { class: "text-xs".to_string(),
-                          "自动基于已勾选资料分块作答并附带可点击原文引用，持久化保存至笔记本"
-                        }
-                      }
-                      if !ask_thread().is_empty() {
-                        Button {
-                          variant: ButtonVariant::Ghost,
-                          size: ButtonSize::Sm,
-                          disabled: clear_ask_busy(),
-                          "data-testid": "clear-ask-thread-btn",
-                          onclick: {
-                            let tok = api_token.clone();
-                            let ten = tenant_id();
-                            let nb_id = selected_notebook_id();
-                            move |_| {
-                              let tok = tok.clone();
-                              let ten = ten.clone();
-                              let nb_id = nb_id.clone();
-                              clear_ask_busy.set(true);
-                              spawn(async move {
-                                match clear_notebook_messages(&nb_id, &ten, &tok).await {
-                                  Ok(()) => {
-                                    ask_thread.set(Vec::new());
-                                    notice_banner.set(Some("已清空当前笔记本问答记录。".to_string()));
-                                  }
-                                  Err(err) => error_banner.set(Some(format!("清空对话失败：{err}"))),
-                                }
-                                clear_ask_busy.set(false);
-                              });
-                            }
-                          },
-                          "清空对话"
-                        }
-                      }
-                    }
+              // Top Chat Header
+              div { class: "border-b border-border px-4 py-2.5 flex items-center justify-between gap-2 shrink-0 bg-card/30",
+                div { class: "min-w-0",
+                  div { class: "flex items-center gap-2",
+                    span { class: "text-sm font-semibold text-foreground", "源接地多轮问答（Grounded Ask）" }
+                    Badge { variant: BadgeVariant::Outline, "{selected_ready_count} 份来源" }
                   }
-                  CardContent { class: "p-3 pt-1 space-y-3".to_string(),
-                    if ask_thread().is_empty() {
-                      p { class: "text-xs text-muted-foreground rounded border border-dashed border-border p-3 text-center",
-                        "向当前笔记本资料发起提问，支持连续追问与原文分块溯源。"
-                      }
-                    } else {
-                      div { class: "space-y-3 max-h-96 overflow-y-auto pr-1", "data-testid": "notebook-ask-thread",
-                        for (turn_idx, turn) in ask_thread().into_iter().enumerate() {
-                          {
-                            let turn_for_save = turn.clone();
-                            let answer_for_focus = turn.answer.clone();
-                            let titles_for_save = source_title_by_id.clone();
-                            let tok_save = api_token.clone();
-                            let ten_save = tenant_id();
-                            let nb_save = selected_notebook_id();
-                            rsx! {
-                              div {
-                                key: "ask-turn-{turn_idx}",
-                                class: "rounded-md border border-border bg-card/60 p-3 space-y-2",
-                                "data-testid": "notebook-ask-result",
-                                div { class: "flex flex-wrap items-center justify-between gap-2 text-xs",
-                                  strong { class: "text-foreground", "#{turn_idx + 1} · Q: {turn.question}" }
-                                  span { class: "text-[11px] text-muted-foreground",
-                                    "{turn.model} · 检索 {turn.used_chunk_count} 段原文"
-                                  }
-                                }
-                                p { class: "text-xs leading-relaxed whitespace-pre-wrap text-foreground", "{turn.answer}" }
-                                if !turn.citations.is_empty() {
-                                  NotebookDeliverableCitationBar {
-                                    deliverable: NotebookDeliverable {
-                                      kind: "ask".to_string(),
-                                      title: String::new(),
-                                      content: None,
-                                      citations: turn.citations.clone(),
-                                    },
-                                    source_title_by_id: source_title_by_id.clone(),
-                                    on_inspect_chunk: on_inspect_chunk,
-                                  }
-                                }
-                                div { class: "flex items-center gap-2 pt-1",
-                                  Button {
-                                    variant: ButtonVariant::Ghost,
-                                    size: ButtonSize::Sm,
-                                    class: "h-6 px-2 text-[11px]".to_string(),
-                                    onclick: move |_| {
-                                      let compact: String = answer_for_focus
-                                        .split_whitespace()
-                                        .collect::<Vec<_>>()
-                                        .join(" ")
-                                        .chars()
-                                        .take(140)
-                                        .collect();
-                                      let kind = expanded_kind();
-                                      let mut drafts = param_drafts();
-                                      drafts
-                                        .entry(kind.clone())
-                                        .or_default()
-                                        .insert("focus".to_string(), compact);
-                                      param_drafts.set(drafts);
-                                      notice_banner.set(Some(format!("已将该回答设为「{kind}」生成器的聚焦主题。")));
-                                    },
-                                    "设为生成器焦点"
-                                  }
-                                  Button {
-                                    variant: ButtonVariant::Ghost,
-                                    size: ButtonSize::Sm,
-                                    class: "h-6 px-2 text-[11px]".to_string(),
-                                    disabled: save_ask_busy(),
-                                    "data-testid": "save-ask-as-source-btn",
-                                    onclick: move |_| {
-                                      let res = turn_for_save.clone();
-                                      let titles = titles_for_save.clone();
-                                      let tok = tok_save.clone();
-                                      let ten = ten_save.clone();
-                                      let nb_id = nb_save.clone();
-                                      save_ask_busy.set(true);
-                                      spawn(async move {
-                                        let short_q: String = res.question.trim().chars().take(40).collect();
-                                        let payload = serde_json::json!({
-                                          "kind": "text",
-                                          "title": format!("问答摘录：{short_q}"),
-                                          "text": format_ask_result_as_note_text(&res, &titles),
-                                        });
-                                        match create_notebook_source(&nb_id, &payload, &ten, &tok).await {
-                                          Ok(created) => {
-                                            let t = created.title.clone();
-                                            let mut list = sources();
-                                            list.push(created);
-                                            sources.set(list);
-                                            notice_banner.set(Some(format!("已将回答保存为笔记来源「{t}」。")));
-                                          }
-                                          Err(err) => error_banner.set(Some(format!("保存问答为笔记失败：{err}"))),
-                                        }
-                                        save_ask_busy.set(false);
-                                      });
-                                    },
-                                    if save_ask_busy() { "保存中…" } else { "存为笔记来源" }
-                                  }
-                                }
-                              }
-                            }
-                          }
-                        }
-                      }
-                    }
-
-                    // Ask input row
-                    div { class: "flex items-end gap-2",
-                      div { class: "flex-1",
-                        Textarea {
-                          value: ask_draft(),
-                          placeholder: "输入问题，基于已勾选资料提问…".to_string(),
-                          class: "min-h-16 text-xs".to_string(),
-                          "data-testid": "notebook-ask-input",
-                          on_value_change: move |v: String| ask_draft.set(v),
-                        }
-                      }
-                      Button {
-                        variant: ButtonVariant::Primary,
-                        size: ButtonSize::Sm,
-                        disabled: ask_busy() || selected_notebook_id().is_empty(),
-                        "data-testid": "notebook-ask-submit-btn",
-                        onclick: {
-                          let tok = api_token.clone();
-                          let ten = tenant_id();
-                          let nb_id = selected_notebook_id();
-                          let scope = scoped_source_ids.clone();
-                          move |_| {
-                            let question = ask_draft().trim().to_string();
-                            if question.is_empty() {
-                              error_banner.set(Some("请输入要向当前笔记本提问的问题。".to_string()));
-                              return;
-                            }
-                            if selected_ready_count == 0 {
-                              error_banner.set(Some("请至少勾选一份「已就绪」资料来源参与问答。".to_string()));
-                              return;
-                            }
-                            let history = build_ask_history_payload(&ask_thread(), 8);
-                            let mut body = serde_json::json!({ "question": question });
-                            if let Some(m) = body.as_object_mut() {
-                              if !history.is_empty() {
-                                m.insert("history".to_string(), serde_json::json!(history));
-                              }
-                              let mdl = model_name().trim().to_string();
-                              if !mdl.is_empty() {
-                                m.insert("model".to_string(), serde_json::json!(mdl));
-                              }
-                              if let Some(ids) = scope.clone() {
-                                m.insert("source_ids".to_string(), serde_json::json!(ids));
-                              }
-                            }
-                            let tok = tok.clone();
-                            let ten = ten.clone();
-                            let nb_id = nb_id.clone();
-                            ask_busy.set(true);
-                            error_banner.set(None);
-                            spawn(async move {
-                              match ask_notebook(&nb_id, &body, &ten, &tok).await {
-                                Ok(parsed) => {
-                                  let mut thread = ask_thread();
-                                  thread.push(parsed);
-                                  ask_thread.set(thread);
-                                  ask_draft.set(String::new());
-                                }
-                                Err(err) => error_banner.set(Some(format!("笔记本问答失败：{err}"))),
-                              }
-                              ask_busy.set(false);
-                            });
-                          }
-                        },
-                        if ask_busy() { "思考中…" } else { "提问" }
-                      }
-                    }
+                  p { class: "text-[11px] text-muted-foreground truncate",
+                    "基于左侧已勾选资料分块作答并附带可点击原文引用，持久化保存至笔记本"
                   }
                 }
+                if !ask_thread().is_empty() {
+                  Button {
+                    variant: ButtonVariant::Ghost,
+                    size: ButtonSize::Sm,
+                    disabled: clear_ask_busy(),
+                    "data-testid": "clear-ask-thread-btn",
+                    onclick: {
+                      let tok = api_token.clone();
+                      let ten = tenant_id();
+                      let nb_id = selected_notebook_id();
+                      move |_| {
+                        let tok = tok.clone();
+                        let ten = ten.clone();
+                        let nb_id = nb_id.clone();
+                        clear_ask_busy.set(true);
+                        spawn(async move {
+                          match clear_notebook_messages(&nb_id, &ten, &tok).await {
+                            Ok(()) => {
+                              ask_thread.set(Vec::new());
+                              notice_banner.set(Some("已清空当前笔记本问答记录。".to_string()));
+                            }
+                            Err(err) => error_banner.set(Some(format!("清空对话失败：{err}"))),
+                          }
+                          clear_ask_busy.set(false);
+                        });
+                      }
+                    },
+                    "清空对话"
+                  }
+                }
+              }
 
-                // ── AI Studio Planner Card (Phase 2C) ──
-                Card {
-                  CardHeader { class: "p-3 pb-2".to_string(),
-                    CardTitle { class: "text-sm".to_string(), "AI Studio 智能规划（/plan）" }
-                    CardDescription { class: "text-xs".to_string(),
-                      "描述内容生产目标，自动推荐最佳多模态交付物组合并一键批量生成"
+              // Scrollable Conversation Thread
+              div { class: "flex-1 overflow-y-auto p-4 space-y-3",
+                if ask_thread().is_empty() {
+                  div { class: "h-full min-h-56 flex flex-col items-center justify-center text-center p-6 space-y-2",
+                    div { class: "w-10 h-10 rounded-full bg-primary/10 text-primary flex items-center justify-center",
+                      svg {
+                        class: "w-5 h-5",
+                        view_box: "0 0 24 24",
+                        fill: "none",
+                        stroke: "currentColor",
+                        stroke_width: "2",
+                        stroke_linecap: "round",
+                        stroke_linejoin: "round",
+                        path { d: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" }
+                      }
+                    }
+                    p { class: "text-sm font-medium text-foreground", "围绕当前笔记本资料开始提问" }
+                    p { class: "text-xs text-muted-foreground max-w-md leading-relaxed",
+                      "支持连续追问与点击引用溯源原文；也可以直接在右侧 Studio 面板一键生成音频概览、演示文稿、视频概览、思维导图、报告、闪卡、测验或信息图。"
                     }
                   }
-                  CardContent { class: "p-3 pt-1 space-y-2.5".to_string(),
-                    div { class: "flex items-center gap-2",
-                      div { class: "flex-1",
-                        Input {
-                          value: plan_goal_draft(),
-                          placeholder: "例如：为期末复习生成闪卡、自测题与思维导图".to_string(),
-                          class: "h-8 text-xs".to_string(),
-                          "data-testid": "studio-plan-goal-input",
-                          on_value_change: move |v: String| plan_goal_draft.set(v),
-                        }
-                      }
-                      Button {
-                        variant: ButtonVariant::Secondary,
-                        size: ButtonSize::Sm,
-                        disabled: plan_busy() || selected_notebook_id().is_empty(),
-                        "data-testid": "studio-plan-submit-btn",
-                        onclick: {
-                          let tok = api_token.clone();
-                          let ten = tenant_id();
-                          let nb_id = selected_notebook_id();
-                          let scope = scoped_source_ids.clone();
-                          move |_| {
-                            let goal = plan_goal_draft().trim().to_string();
-                            if goal.is_empty() {
-                              error_banner.set(Some("请输入本次内容生产的规划目标。".to_string()));
-                              return;
-                            }
-                            if selected_ready_count == 0 {
-                              error_banner.set(Some("请至少勾选一份「已就绪」资料来源后再执行 AI 规划。".to_string()));
-                              return;
-                            }
-                            let mut body = serde_json::json!({ "goal": goal, "max_items": 4 });
-                            if let Some(m) = body.as_object_mut() {
-                              let mdl = model_name().trim().to_string();
-                              if !mdl.is_empty() {
-                                m.insert("model".to_string(), serde_json::json!(mdl));
-                              }
-                              if let Some(ids) = scope.clone() {
-                                m.insert("source_ids".to_string(), serde_json::json!(ids));
+                } else {
+                  div { class: "space-y-3", "data-testid": "notebook-ask-thread",
+                    for (turn_idx, turn) in ask_thread().into_iter().enumerate() {
+                      {
+                        let turn_for_save = turn.clone();
+                        let answer_for_focus = turn.answer.clone();
+                        let titles_for_save = source_title_by_id.clone();
+                        let tok_save = api_token.clone();
+                        let ten_save = tenant_id();
+                        let nb_save = selected_notebook_id();
+                        rsx! {
+                          div {
+                            key: "ask-turn-{turn_idx}",
+                            class: "rounded-lg border border-border bg-card/60 p-3.5 space-y-2.5",
+                            "data-testid": "notebook-ask-result",
+                            div { class: "flex flex-wrap items-center justify-between gap-2 text-xs",
+                              strong { class: "text-foreground", "#{turn_idx + 1} · Q: {turn.question}" }
+                              span { class: "text-[11px] text-muted-foreground",
+                                "{turn.model} · 检索 {turn.used_chunk_count} 段原文"
                               }
                             }
-                            let tok = tok.clone();
-                            let ten = ten.clone();
-                            let nb_id = nb_id.clone();
-                            plan_busy.set(true);
-                            error_banner.set(None);
-                            spawn(async move {
-                              match plan_notebook(&nb_id, &body, &ten, &tok).await {
-                                Ok(plan) => studio_plan.set(Some(plan)),
-                                Err(err) => error_banner.set(Some(format!("AI Studio 规划失败：{err}"))),
+                            p { class: "text-xs leading-relaxed whitespace-pre-wrap text-foreground", "{turn.answer}" }
+                            if !turn.citations.is_empty() {
+                              NotebookDeliverableCitationBar {
+                                deliverable: NotebookDeliverable {
+                                  kind: "ask".to_string(),
+                                  title: String::new(),
+                                  content: None,
+                                  citations: turn.citations.clone(),
+                                },
+                                source_title_by_id: source_title_by_id.clone(),
+                                on_inspect_chunk: on_inspect_chunk,
                               }
-                              plan_busy.set(false);
-                            });
-                          }
-                        },
-                        if plan_busy() { "规划中…" } else { "生成规划" }
-                      }
-                    }
-
-                    if let Some(plan) = studio_plan() {
-                      div { class: "rounded-md border border-border bg-muted/30 p-2.5 space-y-2 text-xs", "data-testid": "studio-plan-result",
-                        div { class: "flex items-center justify-between gap-2",
-                          span { class: "font-semibold", "推荐组合（{plan.items.len()} 项 · {plan.model}）" }
-                          Button {
-                            variant: ButtonVariant::Primary,
-                            size: ButtonSize::Sm,
-                            disabled: batch_busy() || plan.items.is_empty(),
-                            "data-testid": "studio-plan-execute-btn",
-                            onclick: {
-                              let tok = api_token.clone();
-                              let ten = tenant_id();
-                              let nb_id = selected_notebook_id();
-                              let scope = scoped_source_ids.clone();
-                              let plan_items = plan.items.clone();
-                              let watch = watch_run.clone();
-                              move |_| {
-                                let cost_opt = match parse_cost_limit_usd_draft(&cost_limit_draft()) {
-                                  Ok(v) => v,
-                                  Err(err) => {
-                                    error_banner.set(Some(err));
-                                    return;
-                                  }
-                                };
-                                let items: Vec<serde_json::Value> = plan_items
-                                  .iter()
-                                  .map(|it| serde_json::json!({ "kind": it.kind, "params": it.params }))
-                                  .collect();
-                                let mut body = serde_json::json!({ "items": items });
-                                if let Some(m) = body.as_object_mut() {
-                                  let mdl = model_name().trim().to_string();
-                                  if !mdl.is_empty() {
-                                    m.insert("model".to_string(), serde_json::json!(mdl));
-                                  }
-                                  if let Some(ids) = scope.clone() {
-                                    m.insert("source_ids".to_string(), serde_json::json!(ids));
-                                  }
-                                  if let Some(c) = cost_opt {
-                                    m.insert("cost_limit_usd".to_string(), serde_json::json!(c));
-                                  }
-                                }
-                                let tok = tok.clone();
-                                let ten = ten.clone();
-                                let nb_id = nb_id.clone();
-                                let mut watch = watch.clone();
-                                batch_busy.set(true);
-                                spawn(async move {
-                                  match generate_notebook_batch(&nb_id, &body, &ten, &tok).await {
-                                    Ok(batch) => {
-                                      let kinds: Vec<String> = batch.runs.iter().map(|r| r.kind.clone()).collect();
-                                      for r in batch.runs {
-                                        watch(
-                                          nb_id.clone(),
-                                          r.run_id,
-                                          r.kind,
-                                          r.status.unwrap_or_else(|| "running".to_string()),
-                                        );
+                            }
+                            div { class: "flex items-center gap-2 pt-1",
+                              Button {
+                                variant: ButtonVariant::Ghost,
+                                size: ButtonSize::Sm,
+                                class: "h-6 px-2 text-[11px]".to_string(),
+                                onclick: move |_| {
+                                  let compact: String = answer_for_focus
+                                    .split_whitespace()
+                                    .collect::<Vec<_>>()
+                                    .join(" ")
+                                    .chars()
+                                    .take(140)
+                                    .collect();
+                                  let kind = expanded_kind();
+                                  let mut drafts = param_drafts();
+                                  drafts
+                                    .entry(kind.clone())
+                                    .or_default()
+                                    .insert("focus".to_string(), compact);
+                                  param_drafts.set(drafts);
+                                  config_dialog_kind.set(Some(kind.clone()));
+                                  notice_banner.set(Some(format!("已将该回答设为「{kind}」生成器的聚焦主题。")));
+                                },
+                                "设为生成器焦点"
+                              }
+                              Button {
+                                variant: ButtonVariant::Ghost,
+                                size: ButtonSize::Sm,
+                                class: "h-6 px-2 text-[11px]".to_string(),
+                                disabled: save_ask_busy(),
+                                "data-testid": "save-ask-as-source-btn",
+                                onclick: move |_| {
+                                  let res = turn_for_save.clone();
+                                  let titles = titles_for_save.clone();
+                                  let tok = tok_save.clone();
+                                  let ten = ten_save.clone();
+                                  let nb_id = nb_save.clone();
+                                  save_ask_busy.set(true);
+                                  spawn(async move {
+                                    let short_q: String = res.question.trim().chars().take(40).collect();
+                                    let payload = serde_json::json!({
+                                      "kind": "text",
+                                      "title": format!("问答摘录：{short_q}"),
+                                      "text": format_ask_result_as_note_text(&res, &titles),
+                                    });
+                                    match create_notebook_source(&nb_id, &payload, &ten, &tok).await {
+                                      Ok(created) => {
+                                        let t = created.title.clone();
+                                        let mut list = sources();
+                                        list.push(created);
+                                        sources.set(list);
+                                        notice_banner.set(Some(format!("已将回答保存为笔记来源「{t}」。")));
                                       }
-                                      notice_banner.set(Some(format!(
-                                        "已按规划批量提交 {} 项生成任务（{}）。",
-                                        kinds.len(),
-                                        kinds.join("、")
-                                      )));
+                                      Err(err) => error_banner.set(Some(format!("保存问答为笔记失败：{err}"))),
                                     }
-                                    Err(err) => error_banner.set(Some(format!("批量执行规划失败：{err}"))),
-                                  }
-                                  batch_busy.set(false);
-                                });
-                              }
-                            },
-                            "一键批量执行"
-                          }
-                        }
-                        if !plan.rationale.is_empty() {
-                          p { class: "text-muted-foreground", "{plan.rationale}" }
-                        }
-                        ul { class: "space-y-1",
-                          for item in &plan.items {
-                            li { class: "flex items-center gap-2",
-                              Badge { variant: BadgeVariant::Outline, "{item.kind}" }
-                              if let Some(reason) = item.reason.as_deref() {
-                                span { class: "text-muted-foreground", "{reason}" }
+                                    save_ask_busy.set(false);
+                                  });
+                                },
+                                if save_ask_busy() { "保存中…" } else { "存为笔记来源" }
                               }
                             }
                           }
@@ -1949,152 +1981,379 @@ pub fn NotebookWorkspacePage(
                     }
                   }
                 }
+              }
 
-                // ── Live Generator Runs Queue ──
-                if !tracked_runs().is_empty() {
-                  div { class: "rounded-md border border-border bg-card/50 p-3 space-y-1.5", "data-testid": "tracked-generator-runs",
-                    div { class: "text-xs font-semibold", "正在追踪的生成任务" }
-                    for run in tracked_runs() {
-                      div { key: "{run.run_id}", class: "flex flex-wrap items-center justify-between gap-2 text-xs rounded border border-border/60 bg-background px-2.5 py-1.5",
-                        div { class: "flex items-center gap-2",
-                          Badge { variant: BadgeVariant::Secondary, "{run.kind}" }
-                          span { class: "font-mono text-[11px] text-muted-foreground", "{run.run_id}" }
-                        }
-                        div { class: "flex items-center gap-2 text-[11px]",
-                          span { "节点 {run.completed_nodes}" }
-                          if run.total_cost_usd > 0.0 {
-                            span { "${run.total_cost_usd:.4}" }
-                          }
-                          Badge {
-                            variant: if run.status == "failed" { BadgeVariant::Destructive } else { BadgeVariant::Outline },
-                            "{run.status}"
-                          }
-                        }
-                      }
+              // Pinned Ask Input Composer
+              div { class: "border-t border-border bg-card/40 p-3 shrink-0",
+                div { class: "flex items-end gap-2",
+                  div { class: "flex-1",
+                    Textarea {
+                      value: ask_draft(),
+                      placeholder: "输入问题，基于已勾选资料发起溯源提问…".to_string(),
+                      class: "min-h-16 text-xs bg-background".to_string(),
+                      "data-testid": "notebook-ask-input",
+                      on_value_change: move |v: String| ask_draft.set(v),
                     }
                   }
+                  Button {
+                    variant: ButtonVariant::Primary,
+                    size: ButtonSize::Sm,
+                    disabled: ask_busy() || selected_notebook_id().is_empty(),
+                    "data-testid": "notebook-ask-submit-btn",
+                    onclick: {
+                      let tok = api_token.clone();
+                      let ten = tenant_id();
+                      let nb_id = selected_notebook_id();
+                      let scope = scoped_source_ids.clone();
+                      move |_| {
+                        let question = ask_draft().trim().to_string();
+                        if question.is_empty() {
+                          error_banner.set(Some("请输入要向当前笔记本提问的问题。".to_string()));
+                          return;
+                        }
+                        if selected_ready_count == 0 {
+                          error_banner.set(Some("请至少勾选一份「已就绪」资料来源参与问答。".to_string()));
+                          return;
+                        }
+                        let history = build_ask_history_payload(&ask_thread(), 8);
+                        let mut body = serde_json::json!({ "question": question });
+                        if let Some(m) = body.as_object_mut() {
+                          if !history.is_empty() {
+                            m.insert("history".to_string(), serde_json::json!(history));
+                          }
+                          let mdl = model_name().trim().to_string();
+                          if !mdl.is_empty() {
+                            m.insert("model".to_string(), serde_json::json!(mdl));
+                          }
+                          if let Some(ids) = scope.clone() {
+                            m.insert("source_ids".to_string(), serde_json::json!(ids));
+                          }
+                        }
+                        let tok = tok.clone();
+                        let ten = ten.clone();
+                        let nb_id = nb_id.clone();
+                        ask_busy.set(true);
+                        error_banner.set(None);
+                        spawn(async move {
+                          match ask_notebook(&nb_id, &body, &ten, &tok).await {
+                            Ok(parsed) => {
+                              let mut thread = ask_thread();
+                              thread.push(parsed);
+                              ask_thread.set(thread);
+                              ask_draft.set(String::new());
+                            }
+                            Err(err) => error_banner.set(Some(format!("笔记本问答失败：{err}"))),
+                          }
+                          ask_busy.set(false);
+                        });
+                      }
+                    },
+                    if ask_busy() { "思考中…" } else { "提问" }
+                  }
                 }
+              }
+            }
 
-                // ── 12 Studio Generators Catalogue ──
-                div { class: "space-y-2",
-                  div { class: "flex flex-wrap items-center justify-between gap-2",
-                    span { class: "text-xs font-semibold text-foreground",
-                      "Studio 交付物生成器（{STUDIO_GENERATORS.len()} 种）"
-                    }
-                    if !batch_selected_kinds().is_empty() {
-                      Button {
-                        variant: ButtonVariant::Primary,
-                        size: ButtonSize::Sm,
-                        disabled: batch_busy(),
-                        "data-testid": "studio-batch-launch-btn",
-                        onclick: {
-                          let tok = api_token.clone();
-                          let ten = tenant_id();
-                          let nb_id = selected_notebook_id();
-                          let scope = scoped_source_ids.clone();
-                          let watch = watch_run.clone();
-                          move |_| {
-                            if selected_ready_count == 0 {
-                              error_banner.set(Some("请至少勾选一份「已就绪」资料来源参与批量生成。".to_string()));
+            if !right_collapsed() {
+              ResizableHandle {
+                orientation: LayoutOrientation::Horizontal,
+                value: eff_left + eff_center,
+                min: eff_left + 24.0,
+                max: 82.0,
+                step: 2.0,
+                on_resize: move |delta: f64| {
+                  let (next_center, next_right) = resizable_resize_pair(
+                    ResizablePanelState::new(eff_center, 24.0, 100.0),
+                    ResizablePanelState::new(right_pct(), 22.0, 56.0),
+                    delta,
+                  );
+                  center_pct.set(next_center.size);
+                  right_pct.set(next_right.size);
+                },
+              }
+            }
+
+            // ══════════════ RIGHT PANE: Studio Quick-Launch + Gallery ═════════
+            ResizablePanel {
+              size: eff_right,
+              min_size: 22.0,
+              max_size: 56.0,
+              collapsed: right_collapsed(),
+              class: "flex flex-col h-full bg-card/30 overflow-hidden".to_string(),
+              "data-testid": "notebook-right-pane",
+              div { class: "border-b border-border px-3 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0",
+                div { class: "flex items-center gap-2",
+                  span { class: "text-sm font-semibold text-foreground", "Studio" }
+                  Badge { variant: BadgeVariant::Secondary, "{STUDIO_GENERATORS.len()} 种" }
+                }
+                div { class: "flex items-center gap-1.5",
+                  if !batch_selected_kinds().is_empty() {
+                    Button {
+                      variant: ButtonVariant::Primary,
+                      size: ButtonSize::Sm,
+                      class: "h-7 px-2.5 text-xs".to_string(),
+                      disabled: batch_busy(),
+                      "data-testid": "studio-batch-launch-btn",
+                      onclick: {
+                        let tok = api_token.clone();
+                        let ten = tenant_id();
+                        let nb_id = selected_notebook_id();
+                        let scope = scoped_source_ids.clone();
+                        let watch = watch_run.clone();
+                        move |_| {
+                          if selected_ready_count == 0 {
+                            error_banner.set(Some("请至少勾选一份「已就绪」资料来源参与批量生成。".to_string()));
+                            return;
+                          }
+                          let cost_opt = match parse_cost_limit_usd_draft(&cost_limit_draft()) {
+                            Ok(v) => v,
+                            Err(err) => {
+                              error_banner.set(Some(err));
                               return;
                             }
-                            let cost_opt = match parse_cost_limit_usd_draft(&cost_limit_draft()) {
-                              Ok(v) => v,
-                              Err(err) => {
-                                error_banner.set(Some(err));
-                                return;
-                              }
-                            };
-                            let drafts = param_drafts();
-                            let mut items = Vec::new();
-                            for kind in batch_selected_kinds() {
-                              if let Some(spec) = STUDIO_GENERATORS.iter().find(|s| s.kind == kind) {
-                                match build_generator_params(spec, drafts.get(spec.kind)) {
-                                  Ok(params) => items.push(serde_json::json!({ "kind": spec.kind, "params": params })),
-                                  Err(err) => {
-                                    error_banner.set(Some(err));
-                                    return;
-                                  }
+                          };
+                          let drafts = param_drafts();
+                          let mut items = Vec::new();
+                          for kind in batch_selected_kinds() {
+                            if let Some(spec) = find_studio_generator(&kind) {
+                              match build_generator_params(spec, drafts.get(spec.kind)) {
+                                Ok(params) => items.push(serde_json::json!({ "kind": spec.kind, "params": params })),
+                                Err(err) => {
+                                  error_banner.set(Some(err));
+                                  return;
                                 }
                               }
                             }
-                            let mut body = serde_json::json!({ "items": items });
-                            if let Some(m) = body.as_object_mut() {
-                              let mdl = model_name().trim().to_string();
-                              if !mdl.is_empty() {
-                                m.insert("model".to_string(), serde_json::json!(mdl));
-                              }
-                              if let Some(ids) = scope.clone() {
-                                m.insert("source_ids".to_string(), serde_json::json!(ids));
-                              }
-                              if let Some(c) = cost_opt {
-                                m.insert("cost_limit_usd".to_string(), serde_json::json!(c));
-                              }
-                            }
-                            let tok = tok.clone();
-                            let ten = ten.clone();
-                            let nb_id = nb_id.clone();
-                            let mut watch = watch.clone();
-                            batch_busy.set(true);
-                            spawn(async move {
-                              match generate_notebook_batch(&nb_id, &body, &ten, &tok).await {
-                                Ok(batch) => {
-                                  let kinds: Vec<String> = batch.runs.iter().map(|r| r.kind.clone()).collect();
-                                  for r in batch.runs {
-                                    watch(
-                                      nb_id.clone(),
-                                      r.run_id,
-                                      r.kind,
-                                      r.status.unwrap_or_else(|| "running".to_string()),
-                                    );
-                                  }
-                                  notice_banner.set(Some(format!(
-                                    "已批量提交 {} 项生成任务（{}）。",
-                                    kinds.len(),
-                                    kinds.join("、")
-                                  )));
-                                }
-                                Err(err) => error_banner.set(Some(format!("批量生成失败：{err}"))),
-                              }
-                              batch_busy.set(false);
-                            });
                           }
-                        },
-                        if batch_busy() {
-                          "批量提交中…"
-                        } else {
-                          "批量生成 ({batch_selected_kinds().len()})"
+                          let mut body = serde_json::json!({ "items": items });
+                          if let Some(m) = body.as_object_mut() {
+                            let mdl = model_name().trim().to_string();
+                            if !mdl.is_empty() {
+                              m.insert("model".to_string(), serde_json::json!(mdl));
+                            }
+                            if let Some(ids) = scope.clone() {
+                              m.insert("source_ids".to_string(), serde_json::json!(ids));
+                            }
+                            if let Some(c) = cost_opt {
+                              m.insert("cost_limit_usd".to_string(), serde_json::json!(c));
+                            }
+                          }
+                          let tok = tok.clone();
+                          let ten = ten.clone();
+                          let nb_id = nb_id.clone();
+                          let mut watch = watch.clone();
+                          batch_busy.set(true);
+                          spawn(async move {
+                            match generate_notebook_batch(&nb_id, &body, &ten, &tok).await {
+                              Ok(batch) => {
+                                let kinds: Vec<String> = batch.runs.iter().map(|r| r.kind.clone()).collect();
+                                for r in batch.runs {
+                                  watch(
+                                    nb_id.clone(),
+                                    r.run_id,
+                                    r.kind,
+                                    r.status.unwrap_or_else(|| "running".to_string()),
+                                  );
+                                }
+                                notice_banner.set(Some(format!(
+                                  "已批量提交 {} 项生成任务（{}）。",
+                                  kinds.len(),
+                                  kinds.join("、")
+                                )));
+                              }
+                              Err(err) => error_banner.set(Some(format!("批量生成失败：{err}"))),
+                            }
+                            batch_busy.set(false);
+                          });
                         }
+                      },
+                      if batch_busy() {
+                        "批量提交中…"
+                      } else {
+                        "批量生成 ({batch_selected_kinds().len()})"
                       }
                     }
+                    Button {
+                      variant: ButtonVariant::Ghost,
+                      size: ButtonSize::Sm,
+                      class: "h-7 px-1.5 text-[11px]".to_string(),
+                      onclick: move |_| batch_selected_kinds.set(Vec::new()),
+                      "清空"
+                    }
+                  } else {
+                    span { class: "text-[11px] text-muted-foreground", "点击即生成 · ✎ 定制参数" }
                   }
+                }
+              }
 
-                  div { class: "space-y-2", "data-testid": "studio-generators-list",
-                    for spec in STUDIO_GENERATORS {
+              div { class: "flex-1 overflow-y-auto p-3 space-y-3.5",
+                // ── 2-Column Studio Quick-Launch Grid (8 Core + 4 Advanced) ──
+                div { class: "space-y-2", "data-testid": "studio-generators-list",
+                  div { class: "grid grid-cols-2 gap-2",
+                    for spec in STUDIO_GENERATORS.iter().filter(|s| s.is_core) {
                       {
                         let kind = spec.kind;
-                        let is_expanded = expanded_kind() == kind;
                         let is_batch_checked = batch_selected_kinds().iter().any(|k| k == kind);
                         let is_busy = generate_busy_kind().as_deref() == Some(kind);
+                        let accent = studio_tile_accent(kind);
                         let spec_ref: &'static StudioGeneratorSpec = spec;
-                        let tok_gen = api_token.clone();
-                        let ten_gen = tenant_id();
-                        let nb_gen = selected_notebook_id();
-                        let scope_gen = scoped_source_ids.clone();
-                        let watch_gen = watch_run.clone();
-
+                        let mut launch = launch_single_generator.clone();
                         rsx! {
                           div {
                             key: "{kind}",
-                            class: if is_expanded {
-                              "rounded-md border border-primary/60 bg-card p-3 space-y-2.5"
+                            class: if is_batch_checked {
+                              "group relative rounded-xl border border-primary/70 bg-primary/5 hover:bg-accent/50 transition-colors p-2 flex items-center gap-2 min-w-0"
                             } else {
-                              "rounded-md border border-border bg-card/40 p-2.5 space-y-2"
+                              "group relative rounded-xl border border-border bg-background hover:bg-accent/50 hover:border-primary/40 transition-colors p-2 flex items-center gap-2 min-w-0"
                             },
                             "data-testid": "generator-card-{kind}",
-                            div { class: "flex items-start justify-between gap-2",
-                              div { class: "flex items-start gap-2 min-w-0",
-                                div { class: "pt-0.5",
+                            button {
+                              r#type: "button",
+                              class: "flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer disabled:opacity-50",
+                              title: "{spec.title}：{spec.summary}",
+                              disabled: is_busy || selected_notebook_id().is_empty(),
+                              "data-testid": "generator-launch-{kind}",
+                              onclick: move |_| launch(spec_ref, false),
+                              div { class: "w-8 h-8 rounded-lg flex items-center justify-center shrink-0 {accent}",
+                                {render_studio_icon(kind)}
+                              }
+                              div { class: "min-w-0 flex-1",
+                                div { class: "flex items-center gap-1 min-w-0",
+                                  span { class: "text-xs font-medium text-foreground truncate", "{spec.short_title}" }
+                                  if kind == "report" {
+                                    span { class: "text-[9px] px-1 py-0.5 rounded bg-fuchsia-500/12 text-fuchsia-600 dark:text-fuchsia-400 shrink-0",
+                                      "5体裁"
+                                    }
+                                  }
+                                }
+                                p { class: "text-[10px] text-muted-foreground truncate",
+                                  if is_busy { "启动中…" } else { "{spec.deliverable_badge}" }
+                                }
+                              }
+                            }
+                            div { class: "flex flex-col items-center gap-1 shrink-0",
+                              button {
+                                r#type: "button",
+                                class: "w-5 h-5 rounded-md flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer",
+                                title: if kind == "report" { "选择报告体裁与参数" } else { "自定义生成参数" },
+                                "data-testid": "generator-config-{kind}",
+                                onclick: move |_| {
+                                  expanded_kind.set(kind.to_string());
+                                  config_dialog_kind.set(Some(kind.to_string()));
+                                },
+                                svg {
+                                  class: "w-3 h-3",
+                                  view_box: "0 0 24 24",
+                                  fill: "none",
+                                  stroke: "currentColor",
+                                  stroke_width: "2",
+                                  stroke_linecap: "round",
+                                  stroke_linejoin: "round",
+                                  path { d: "M12 20h9" }
+                                  path { d: "M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" }
+                                }
+                              }
+                              div { title: "勾选加入批量生成",
+                                Checkbox {
+                                  checked: is_batch_checked,
+                                  "data-testid": "generator-batch-check-{kind}",
+                                  on_checked_change: move |checked: bool| {
+                                    let mut cur = batch_selected_kinds();
+                                    if checked {
+                                      if !cur.iter().any(|k| k == kind) {
+                                        if cur.len() >= MAX_STUDIO_BATCH_ITEMS {
+                                          error_banner.set(Some(format!(
+                                            "单次批量生成最多选择 {MAX_STUDIO_BATCH_ITEMS} 种生成器。"
+                                          )));
+                                          return;
+                                        }
+                                        cur.push(kind.to_string());
+                                      }
+                                    } else {
+                                      cur.retain(|k| k != kind);
+                                    }
+                                    batch_selected_kinds.set(cur);
+                                  },
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+
+                  // Collapsible Advanced 4 Generators
+                  button {
+                    r#type: "button",
+                    class: "w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg border border-dashed border-border text-[11px] text-muted-foreground hover:text-foreground hover:bg-accent/40 transition-colors cursor-pointer",
+                    "data-testid": "toggle-advanced-generators-btn",
+                    onclick: move |_| show_advanced_generators.set(!show_advanced_generators()),
+                    span { "进阶交付物（数据提取表 · AI 插图课件 · 演播精讲 · 辩论电台）" }
+                    span { class: "shrink-0 ml-2",
+                      if show_advanced_generators() { "收起 ▴" } else { "展开 +4 ▾" }
+                    }
+                  }
+
+                  if show_advanced_generators() {
+                    div { class: "grid grid-cols-2 gap-2",
+                      for spec in STUDIO_GENERATORS.iter().filter(|s| !s.is_core) {
+                        {
+                          let kind = spec.kind;
+                          let is_batch_checked = batch_selected_kinds().iter().any(|k| k == kind);
+                          let is_busy = generate_busy_kind().as_deref() == Some(kind);
+                          let accent = studio_tile_accent(kind);
+                          let spec_ref: &'static StudioGeneratorSpec = spec;
+                          let mut launch = launch_single_generator.clone();
+                          rsx! {
+                            div {
+                              key: "{kind}",
+                              class: if is_batch_checked {
+                                "group relative rounded-xl border border-primary/70 bg-primary/5 hover:bg-accent/50 transition-colors p-2 flex items-center gap-2 min-w-0"
+                              } else {
+                                "group relative rounded-xl border border-border bg-background hover:bg-accent/50 hover:border-primary/40 transition-colors p-2 flex items-center gap-2 min-w-0"
+                              },
+                              "data-testid": "generator-card-{kind}",
+                              button {
+                                r#type: "button",
+                                class: "flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer disabled:opacity-50",
+                                title: "{spec.title}：{spec.summary}",
+                                disabled: is_busy || selected_notebook_id().is_empty(),
+                                "data-testid": "generator-launch-{kind}",
+                                onclick: move |_| launch(spec_ref, false),
+                                div { class: "w-8 h-8 rounded-lg flex items-center justify-center shrink-0 {accent}",
+                                  {render_studio_icon(kind)}
+                                }
+                                div { class: "min-w-0 flex-1",
+                                  span { class: "block text-xs font-medium text-foreground truncate", "{spec.short_title}" }
+                                  p { class: "text-[10px] text-muted-foreground truncate",
+                                    if is_busy { "启动中…" } else { "{spec.deliverable_badge}" }
+                                  }
+                                }
+                              }
+                              div { class: "flex flex-col items-center gap-1 shrink-0",
+                                button {
+                                  r#type: "button",
+                                  class: "w-5 h-5 rounded-md flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer",
+                                  title: "自定义生成参数",
+                                  "data-testid": "generator-config-{kind}",
+                                  onclick: move |_| {
+                                    expanded_kind.set(kind.to_string());
+                                    config_dialog_kind.set(Some(kind.to_string()));
+                                  },
+                                  svg {
+                                    class: "w-3 h-3",
+                                    view_box: "0 0 24 24",
+                                    fill: "none",
+                                    stroke: "currentColor",
+                                    stroke_width: "2",
+                                    stroke_linecap: "round",
+                                    stroke_linejoin: "round",
+                                    path { d: "M12 20h9" }
+                                    path { d: "M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" }
+                                  }
+                                }
+                                div { title: "勾选加入批量生成",
                                   Checkbox {
                                     checked: is_batch_checked,
                                     "data-testid": "generator-batch-check-{kind}",
@@ -2117,167 +2376,6 @@ pub fn NotebookWorkspacePage(
                                     },
                                   }
                                 }
-                                button {
-                                  r#type: "button",
-                                  class: "text-left space-y-0.5 cursor-pointer",
-                                  onclick: move |_| expanded_kind.set(kind.to_string()),
-                                  div { class: "flex flex-wrap items-center gap-1.5",
-                                    span { class: "text-xs font-semibold text-foreground", "{spec.title}" }
-                                    Badge { variant: BadgeVariant::Outline, "{spec.deliverable_badge}" }
-                                  }
-                                  p { class: "text-[11px] text-muted-foreground", "{spec.summary}" }
-                                }
-                              }
-                              Button {
-                                variant: if is_expanded { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
-                                size: ButtonSize::Sm,
-                                class: "h-7 px-2 text-xs shrink-0".to_string(),
-                                onclick: move |_| expanded_kind.set(kind.to_string()),
-                                if is_expanded { "配置中" } else { "展开" }
-                              }
-                            }
-
-                            if is_expanded {
-                              div { class: "pt-2 border-t border-border/60 space-y-2",
-                                for field in spec.fields {
-                                  {
-                                    let fkey = field.key;
-                                    let cur_val = param_drafts()
-                                      .get(kind)
-                                      .and_then(|m| m.get(fkey))
-                                      .cloned()
-                                      .unwrap_or_else(|| field.default_str.to_string());
-                                    match field.kind {
-                                      ParamFieldKind::Checkbox => {
-                                        let checked = cur_val == "true";
-                                        rsx! {
-                                          label { key: "{kind}-{fkey}", class: "flex items-center gap-2 text-xs cursor-pointer",
-                                            Checkbox {
-                                              checked,
-                                              on_checked_change: move |next: bool| {
-                                                let mut drafts = param_drafts();
-                                                drafts
-                                                  .entry(kind.to_string())
-                                                  .or_default()
-                                                  .insert(fkey.to_string(), if next { "true" } else { "false" }.to_string());
-                                                param_drafts.set(drafts);
-                                              },
-                                            }
-                                            span { "{field.label}" }
-                                          }
-                                        }
-                                      }
-                                      ParamFieldKind::Number { min, max } => rsx! {
-                                        div { key: "{kind}-{fkey}", class: "space-y-1",
-                                          Label { class: "text-[11px]".to_string(), "{field.label}" }
-                                          Input {
-                                            r#type: "number",
-                                            min: "{min}",
-                                            max: "{max}",
-                                            value: cur_val,
-                                            class: "h-8 text-xs".to_string(),
-                                            on_value_change: move |v: String| {
-                                              let mut drafts = param_drafts();
-                                              drafts
-                                                .entry(kind.to_string())
-                                                .or_default()
-                                                .insert(fkey.to_string(), v);
-                                              param_drafts.set(drafts);
-                                            },
-                                          }
-                                        }
-                                      },
-                                      ParamFieldKind::Text => rsx! {
-                                        div { key: "{kind}-{fkey}", class: "space-y-1",
-                                          Label { class: "text-[11px]".to_string(), "{field.label}" }
-                                          Input {
-                                            value: cur_val,
-                                            class: "h-8 text-xs".to_string(),
-                                            "data-testid": "generator-{kind}-field-{fkey}",
-                                            on_value_change: move |v: String| {
-                                              let mut drafts = param_drafts();
-                                              drafts
-                                                .entry(kind.to_string())
-                                                .or_default()
-                                                .insert(fkey.to_string(), v);
-                                              param_drafts.set(drafts);
-                                            },
-                                          }
-                                        }
-                                      },
-                                    }
-                                  }
-                                }
-
-                                div { class: "pt-1 flex justify-end",
-                                  Button {
-                                    variant: ButtonVariant::Primary,
-                                    size: ButtonSize::Sm,
-                                    disabled: is_busy || selected_notebook_id().is_empty(),
-                                    "data-testid": "generator-launch-{kind}",
-                                    onclick: move |_| {
-                                      if ready_count == 0 {
-                                        error_banner.set(Some("当前笔记本尚无「已就绪」资料分块。".to_string()));
-                                        return;
-                                      }
-                                      if selected_ready_count == 0 {
-                                        error_banner.set(Some("请至少勾选一份「已就绪」资料来源参与生成。".to_string()));
-                                        return;
-                                      }
-                                      let params = match build_generator_params(spec_ref, param_drafts().get(kind)) {
-                                        Ok(p) => p,
-                                        Err(err) => {
-                                          error_banner.set(Some(err));
-                                          return;
-                                        }
-                                      };
-                                      let cost_opt = match parse_cost_limit_usd_draft(&cost_limit_draft()) {
-                                        Ok(v) => v,
-                                        Err(err) => {
-                                          error_banner.set(Some(err));
-                                          return;
-                                        }
-                                      };
-                                      let mut body = serde_json::json!({
-                                        "kind": kind,
-                                        "params": params,
-                                      });
-                                      if let Some(m) = body.as_object_mut() {
-                                        let mdl = model_name().trim().to_string();
-                                        if !mdl.is_empty() {
-                                          m.insert("model".to_string(), serde_json::json!(mdl));
-                                        }
-                                        if let Some(ids) = scope_gen.clone() {
-                                          m.insert("source_ids".to_string(), serde_json::json!(ids));
-                                        }
-                                        if let Some(c) = cost_opt {
-                                          m.insert("cost_limit_usd".to_string(), serde_json::json!(c));
-                                        }
-                                      }
-                                      let tok = tok_gen.clone();
-                                      let ten = ten_gen.clone();
-                                      let nb_id = nb_gen.clone();
-                                      let mut watch = watch_gen.clone();
-                                      generate_busy_kind.set(Some(kind.to_string()));
-                                      error_banner.set(None);
-                                      spawn(async move {
-                                        match generate_notebook(&nb_id, &body, &ten, &tok).await {
-                                          Ok(started) => {
-                                            watch(
-                                              nb_id.clone(),
-                                              started.run_id,
-                                              spec_ref.kind.to_string(),
-                                              started.status.unwrap_or_else(|| "running".to_string()),
-                                            );
-                                          }
-                                          Err(err) => error_banner.set(Some(format!("启动生成器失败：{err}"))),
-                                        }
-                                        generate_busy_kind.set(None);
-                                      });
-                                    },
-                                    if is_busy { "启动中…" } else { "立即生成" }
-                                  }
-                                }
                               }
                             }
                           }
@@ -2286,153 +2384,307 @@ pub fn NotebookWorkspacePage(
                     }
                   }
                 }
-              }
-            }
 
-            if !right_collapsed() {
-              ResizableHandle {
-                orientation: LayoutOrientation::Horizontal,
-                value: eff_left + eff_center,
-                min: 40.0,
-                max: 84.0,
-                step: 2.0,
-                on_resize: move |delta: f64| {
-                  let (next_center, next_right) = resizable_resize_pair(
-                    ResizablePanelState::new(center_pct(), 24.0, 70.0),
-                    ResizablePanelState::new(right_pct(), 18.0, 56.0),
-                    delta,
-                  );
-                  center_pct.set(next_center.size);
-                  right_pct.set(next_right.size);
-                },
-              }
-            }
+                // ── Compact AI Studio Planner (/plan) ──
+                div { class: "rounded-lg border border-border bg-background/80 p-2.5 space-y-2",
+                  div { class: "flex items-center gap-1.5",
+                    div { class: "flex-1 min-w-0",
+                      Input {
+                        value: plan_goal_draft(),
+                        placeholder: "描述目标，AI 自动规划组合（如：期末复习）…".to_string(),
+                        class: "h-7 text-xs".to_string(),
+                        "data-testid": "studio-plan-goal-input",
+                        on_value_change: move |v: String| plan_goal_draft.set(v),
+                      }
+                    }
+                    Button {
+                      variant: ButtonVariant::Secondary,
+                      size: ButtonSize::Sm,
+                      class: "h-7 px-2.5 text-xs shrink-0 whitespace-nowrap".to_string(),
+                      disabled: plan_busy() || selected_notebook_id().is_empty(),
+                      "data-testid": "studio-plan-submit-btn",
+                      onclick: {
+                        let tok = api_token.clone();
+                        let ten = tenant_id();
+                        let nb_id = selected_notebook_id();
+                        let scope = scoped_source_ids.clone();
+                        move |_| {
+                          let goal = plan_goal_draft().trim().to_string();
+                          if goal.is_empty() {
+                            error_banner.set(Some("请输入本次内容生产的规划目标。".to_string()));
+                            return;
+                          }
+                          if selected_ready_count == 0 {
+                            error_banner.set(Some("请至少勾选一份「已就绪」资料来源后再执行 AI 规划。".to_string()));
+                            return;
+                          }
+                          let mut body = serde_json::json!({ "goal": goal, "max_items": 4 });
+                          if let Some(m) = body.as_object_mut() {
+                            let mdl = model_name().trim().to_string();
+                            if !mdl.is_empty() {
+                              m.insert("model".to_string(), serde_json::json!(mdl));
+                            }
+                            if let Some(ids) = scope.clone() {
+                              m.insert("source_ids".to_string(), serde_json::json!(ids));
+                            }
+                          }
+                          let tok = tok.clone();
+                          let ten = ten.clone();
+                          let nb_id = nb_id.clone();
+                          plan_busy.set(true);
+                          error_banner.set(None);
+                          spawn(async move {
+                            match plan_notebook(&nb_id, &body, &ten, &tok).await {
+                              Ok(plan) => studio_plan.set(Some(plan)),
+                              Err(err) => error_banner.set(Some(format!("AI Studio 规划失败：{err}"))),
+                            }
+                            plan_busy.set(false);
+                          });
+                        }
+                      },
+                      if plan_busy() { "规划中…" } else { "AI 规划" }
+                    }
+                  }
 
-            // ══════════════ RIGHT PANE: Deliverables & Artifacts Gallery ══════
-            ResizablePanel {
-              size: eff_right,
-              min_size: 18.0,
-              max_size: 56.0,
-              collapsed: right_collapsed(),
-              class: "flex flex-col h-full bg-card/30".to_string(),
-              "data-testid": "notebook-right-pane",
-              div { class: "border-b border-border px-3 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0",
-                div { class: "flex items-center gap-2",
-                  span { class: "text-xs font-semibold", "成品画廊" }
-                  Badge { variant: BadgeVariant::Secondary, "{all_artifacts.len()}" }
-                }
-                div { class: "flex items-center gap-1.5",
-                  div { class: "w-32",
-                    NativeSelect {
-                      value: artifact_filter(),
-                      class: "h-8 py-1 text-xs".to_string(),
-                      "data-testid": "artifact-filter-select",
-                      on_value_change: move |v: String| artifact_filter.set(v),
-                      option { value: "all", "全部类型" }
-                      for k in artifact_kinds {
-                        option { key: "{k}", value: "{k}", "{k}" }
+                  if let Some(plan) = studio_plan() {
+                    div { class: "rounded-md border border-border bg-muted/30 p-2 space-y-2 text-xs", "data-testid": "studio-plan-result",
+                      div { class: "flex items-center justify-between gap-2",
+                        span { class: "font-semibold truncate", "推荐组合（{plan.items.len()} 项）" }
+                        Button {
+                          variant: ButtonVariant::Primary,
+                          size: ButtonSize::Sm,
+                          class: "h-6 px-2 text-[11px] shrink-0".to_string(),
+                          disabled: batch_busy() || plan.items.is_empty(),
+                          "data-testid": "studio-plan-execute-btn",
+                          onclick: {
+                            let tok = api_token.clone();
+                            let ten = tenant_id();
+                            let nb_id = selected_notebook_id();
+                            let scope = scoped_source_ids.clone();
+                            let plan_items = plan.items.clone();
+                            let watch = watch_run.clone();
+                            move |_| {
+                              let cost_opt = match parse_cost_limit_usd_draft(&cost_limit_draft()) {
+                                Ok(v) => v,
+                                Err(err) => {
+                                  error_banner.set(Some(err));
+                                  return;
+                                }
+                              };
+                              let items: Vec<serde_json::Value> = plan_items
+                                .iter()
+                                .map(|it| serde_json::json!({ "kind": it.kind, "params": it.params }))
+                                .collect();
+                              let mut body = serde_json::json!({ "items": items });
+                              if let Some(m) = body.as_object_mut() {
+                                let mdl = model_name().trim().to_string();
+                                if !mdl.is_empty() {
+                                  m.insert("model".to_string(), serde_json::json!(mdl));
+                                }
+                                if let Some(ids) = scope.clone() {
+                                  m.insert("source_ids".to_string(), serde_json::json!(ids));
+                                }
+                                if let Some(c) = cost_opt {
+                                  m.insert("cost_limit_usd".to_string(), serde_json::json!(c));
+                                }
+                              }
+                              let tok = tok.clone();
+                              let ten = ten.clone();
+                              let nb_id = nb_id.clone();
+                              let mut watch = watch.clone();
+                              batch_busy.set(true);
+                              spawn(async move {
+                                match generate_notebook_batch(&nb_id, &body, &ten, &tok).await {
+                                  Ok(batch) => {
+                                    let kinds: Vec<String> = batch.runs.iter().map(|r| r.kind.clone()).collect();
+                                    for r in batch.runs {
+                                      watch(
+                                        nb_id.clone(),
+                                        r.run_id,
+                                        r.kind,
+                                        r.status.unwrap_or_else(|| "running".to_string()),
+                                      );
+                                    }
+                                    notice_banner.set(Some(format!(
+                                      "已按规划批量提交 {} 项生成任务（{}）。",
+                                      kinds.len(),
+                                      kinds.join("、")
+                                    )));
+                                  }
+                                  Err(err) => error_banner.set(Some(format!("批量执行规划失败：{err}"))),
+                                }
+                                batch_busy.set(false);
+                              });
+                            }
+                          },
+                          "一键执行"
+                        }
+                      }
+                      if !plan.rationale.is_empty() {
+                        p { class: "text-[11px] text-muted-foreground", "{plan.rationale}" }
+                      }
+                      ul { class: "space-y-1",
+                        for item in &plan.items {
+                          li { class: "flex items-center gap-1.5 text-[11px]",
+                            Badge { variant: BadgeVariant::Outline, "{item.kind}" }
+                            if let Some(reason) = item.reason.as_deref() {
+                              span { class: "text-muted-foreground truncate", "{reason}" }
+                            }
+                          }
+                        }
                       }
                     }
                   }
-                  Button {
-                    variant: ButtonVariant::Ghost,
-                    size: ButtonSize::Sm,
-                    class: "h-7 px-2 text-xs".to_string(),
-                    disabled: selected_notebook_id().is_empty(),
-                    onclick: {
-                      let tok = api_token.clone();
-                      let ten = tenant_id();
-                      let nb_id = selected_notebook_id();
-                      move |_| {
-                        let tok = tok.clone();
-                        let ten = ten.clone();
-                        let nb_id = nb_id.clone();
-                        spawn(async move {
-                          match list_notebook_artifacts(&nb_id, &ten, &tok).await {
-                            Ok(list) => artifacts.set(list),
-                            Err(err) => error_banner.set(Some(format!("刷新画廊失败：{err}"))),
+                }
+
+                // ── Live Generator Runs Queue ──
+                if !tracked_runs().is_empty() {
+                  div { class: "rounded-lg border border-border bg-background/80 p-2.5 space-y-1.5", "data-testid": "tracked-generator-runs",
+                    div { class: "text-xs font-semibold", "正在追踪的生成任务" }
+                    for run in tracked_runs() {
+                      div { key: "{run.run_id}", class: "flex flex-wrap items-center justify-between gap-2 text-xs rounded border border-border/60 bg-card px-2 py-1.5",
+                        div { class: "flex items-center gap-1.5 min-w-0",
+                          Badge { variant: BadgeVariant::Secondary, "{run.kind}" }
+                          span { class: "font-mono text-[10px] text-muted-foreground truncate", "{run.run_id}" }
+                        }
+                        div { class: "flex items-center gap-1.5 text-[11px] shrink-0",
+                          span { "节点 {run.completed_nodes}" }
+                          if run.total_cost_usd > 0.0 {
+                            span { "${run.total_cost_usd:.4}" }
                           }
-                        });
+                          Badge {
+                            variant: if run.status == "failed" { BadgeVariant::Destructive } else { BadgeVariant::Outline },
+                            "{run.status}"
+                          }
+                        }
                       }
-                    },
-                    "刷新"
+                    }
                   }
                 }
-              }
 
-              div { class: "flex-1 overflow-y-auto p-3 space-y-3", "data-testid": "notebook-artifacts-gallery",
-                if filtered_artifacts.is_empty() {
-                  p { class: "text-xs text-muted-foreground rounded border border-dashed border-border p-4 text-center",
-                    "暂无已挂载成品。在中栏选择任意 Studio 生成器或执行 AI 规划后，交付物将自动出现在此处。"
+                Separator {}
+
+                // ── Deliverables & Artifacts Gallery ──
+                div { class: "space-y-2.5",
+                  div { class: "flex flex-wrap items-center justify-between gap-2",
+                    div { class: "flex items-center gap-1.5",
+                      span { class: "text-xs font-semibold text-foreground", "成品画廊" }
+                      Badge { variant: BadgeVariant::Secondary, "{all_artifacts.len()}" }
+                    }
+                    div { class: "flex items-center gap-1.5",
+                      div { class: "w-28",
+                        NativeSelect {
+                          value: artifact_filter(),
+                          class: "h-7 py-0.5 text-xs".to_string(),
+                          "data-testid": "artifact-filter-select",
+                          on_value_change: move |v: String| artifact_filter.set(v),
+                          option { value: "all", "全部类型" }
+                          for k in artifact_kinds {
+                            option { key: "{k}", value: "{k}", "{k}" }
+                          }
+                        }
+                      }
+                      Button {
+                        variant: ButtonVariant::Ghost,
+                        size: ButtonSize::Sm,
+                        class: "h-7 px-2 text-xs".to_string(),
+                        disabled: selected_notebook_id().is_empty(),
+                        onclick: {
+                          let tok = api_token.clone();
+                          let ten = tenant_id();
+                          let nb_id = selected_notebook_id();
+                          move |_| {
+                            let tok = tok.clone();
+                            let ten = ten.clone();
+                            let nb_id = nb_id.clone();
+                            spawn(async move {
+                              match list_notebook_artifacts(&nb_id, &ten, &tok).await {
+                                Ok(list) => artifacts.set(list),
+                                Err(err) => error_banner.set(Some(format!("刷新画廊失败：{err}"))),
+                              }
+                            });
+                          }
+                        },
+                        "刷新"
+                      }
+                    }
                   }
-                } else {
-                  for art in filtered_artifacts {
-                    {
-                      let media_item = notebook_artifact_to_media_item(&art);
-                      let header_only = art
-                        .deliverable
-                        .as_ref()
-                        .is_some_and(has_exclusive_deliverable_view);
-                      let art_for_del = art.clone();
-                      let tok_del = api_token.clone();
-                      let ten_del = tenant_id();
-                      let nb_del = selected_notebook_id();
-                      rsx! {
-                        div {
-                          key: "{art.id}",
-                          class: "rounded-lg border border-border bg-card p-3 space-y-2.5",
-                          "data-testid": "artifact-card-{art.id}",
-                          div { class: "flex items-center justify-between gap-2",
-                            div { class: "flex items-center gap-1.5 min-w-0",
-                              Badge { variant: BadgeVariant::Outline, "{art.kind}" }
-                              span { class: "text-xs font-medium truncate", "{art.name}" }
-                            }
-                            Button {
-                              variant: ButtonVariant::Ghost,
-                              size: ButtonSize::Sm,
-                              class: "h-6 px-2 text-[11px] text-destructive shrink-0".to_string(),
-                              disabled: deleting_artifact_id().as_deref() == Some(art.id.as_str()),
-                              "data-testid": "artifact-delete-{art.id}",
-                              onclick: move |_| {
-                                let a = art_for_del.clone();
-                                let tok = tok_del.clone();
-                                let ten = ten_del.clone();
-                                let nb_id = nb_del.clone();
-                                deleting_artifact_id.set(Some(a.id.clone()));
-                                spawn(async move {
-                                  match delete_notebook_artifact(&nb_id, &a.id, &ten, &tok).await {
-                                    Ok(()) => {
-                                      let mut list = artifacts();
-                                      list.retain(|it| it.id != a.id);
-                                      artifacts.set(list);
-                                      notice_banner.set(Some(format!("已从笔记本移除成品「{}」。", a.name)));
-                                    }
-                                    Err(err) => error_banner.set(Some(format!("移除成品失败：{err}"))),
-                                  }
-                                  deleting_artifact_id.set(None);
-                                });
-                              },
-                              "移除"
-                            }
-                          }
 
-                          if let Some(deliv) = art.deliverable.clone() {
-                            NotebookDeliverableCitationBar {
-                              deliverable: deliv.clone(),
-                              source_title_by_id: source_title_by_id.clone(),
-                              on_inspect_chunk: on_inspect_chunk,
-                            }
-                            NotebookDeliverableViewer {
-                              deliverable: deliv,
-                              on_inspect_chunk: on_inspect_chunk,
-                            }
-                          }
+                  div { class: "space-y-3", "data-testid": "notebook-artifacts-gallery",
+                    if filtered_artifacts.is_empty() {
+                      p { class: "text-xs text-muted-foreground rounded-lg border border-dashed border-border p-4 text-center leading-relaxed",
+                        "暂无已挂载成品。点击上方任意 Studio 卡片即可一键生成，交付物将自动保存在此处。"
+                      }
+                    } else {
+                      for art in filtered_artifacts {
+                        {
+                          let media_item = notebook_artifact_to_media_item(&art);
+                          let header_only = art
+                            .deliverable
+                            .as_ref()
+                            .is_some_and(has_exclusive_deliverable_view);
+                          let art_for_del = art.clone();
+                          let tok_del = api_token.clone();
+                          let ten_del = tenant_id();
+                          let nb_del = selected_notebook_id();
+                          rsx! {
+                            div {
+                              key: "{art.id}",
+                              class: "rounded-lg border border-border bg-card p-3 space-y-2.5",
+                              "data-testid": "artifact-card-{art.id}",
+                              div { class: "flex items-center justify-between gap-2",
+                                div { class: "flex items-center gap-1.5 min-w-0",
+                                  Badge { variant: BadgeVariant::Outline, "{art.kind}" }
+                                  span { class: "text-xs font-medium truncate", "{art.name}" }
+                                }
+                                Button {
+                                  variant: ButtonVariant::Ghost,
+                                  size: ButtonSize::Sm,
+                                  class: "h-6 px-2 text-[11px] text-destructive shrink-0".to_string(),
+                                  disabled: deleting_artifact_id().as_deref() == Some(art.id.as_str()),
+                                  "data-testid": "artifact-delete-{art.id}",
+                                  onclick: move |_| {
+                                    let a = art_for_del.clone();
+                                    let tok = tok_del.clone();
+                                    let ten = ten_del.clone();
+                                    let nb_id = nb_del.clone();
+                                    deleting_artifact_id.set(Some(a.id.clone()));
+                                    spawn(async move {
+                                      match delete_notebook_artifact(&nb_id, &a.id, &ten, &tok).await {
+                                        Ok(()) => {
+                                          let mut list = artifacts();
+                                          list.retain(|it| it.id != a.id);
+                                          artifacts.set(list);
+                                          notice_banner.set(Some(format!("已从笔记本移除成品「{}」。", a.name)));
+                                        }
+                                        Err(err) => error_banner.set(Some(format!("移除成品失败：{err}"))),
+                                      }
+                                      deleting_artifact_id.set(None);
+                                    });
+                                  },
+                                  "移除"
+                                }
+                              }
 
-                          AuthorizedMedia {
-                            item: media_item,
-                            api_token: api_token.clone(),
-                            tenant_id: tenant_id(),
-                            header_only,
+                              if let Some(deliv) = art.deliverable.clone() {
+                                NotebookDeliverableCitationBar {
+                                  deliverable: deliv.clone(),
+                                  source_title_by_id: source_title_by_id.clone(),
+                                  on_inspect_chunk: on_inspect_chunk,
+                                }
+                                NotebookDeliverableViewer {
+                                  deliverable: deliv,
+                                  on_inspect_chunk: on_inspect_chunk,
+                                }
+                              }
+
+                              AuthorizedMedia {
+                                item: media_item,
+                                api_token: api_token.clone(),
+                                tenant_id: tenant_id(),
+                                header_only,
+                              }
+                            }
                           }
                         }
                       }
@@ -2605,6 +2857,167 @@ pub fn NotebookWorkspacePage(
                 }
               },
               if edit_source_busy() { "保存中…" } else { "保存更改" }
+            }
+          }
+        }
+      }
+
+      // ── Dialog 4: Studio Generator Config & Report Presets ────────────────
+      Dialog {
+        open: Some(config_dialog_kind().is_some()),
+        on_open_change: move |next: bool| {
+          if !next {
+            config_dialog_kind.set(None);
+          }
+        },
+        DialogOverlay {}
+        DialogContent { class: "max-w-lg max-h-[84vh] overflow-y-auto space-y-3".to_string(), "data-testid": "generator-config-dialog",
+          if let Some(spec) = config_dialog_kind().as_deref().and_then(find_studio_generator) {
+            {
+              let kind = spec.kind;
+              let accent = studio_tile_accent(kind);
+              let is_busy = generate_busy_kind().as_deref() == Some(kind);
+              let mut launch = launch_single_generator.clone();
+              let cur_focus = param_drafts()
+                .get(kind)
+                .and_then(|m| m.get("focus"))
+                .cloned()
+                .unwrap_or_default();
+              rsx! {
+                div { class: "flex items-start gap-2.5",
+                  div { class: "w-9 h-9 rounded-lg flex items-center justify-center shrink-0 {accent}",
+                    {render_studio_icon(kind)}
+                  }
+                  div { class: "min-w-0 flex-1",
+                    div { class: "flex flex-wrap items-center gap-2",
+                      DialogTitle { "{spec.title}" }
+                      Badge { variant: BadgeVariant::Outline, "{spec.deliverable_badge}" }
+                    }
+                    DialogDescription { class: "mt-0.5".to_string(), "{spec.summary}" }
+                  }
+                }
+
+                if kind == "report" {
+                  div { class: "space-y-1.5",
+                    Label { class: "text-xs font-semibold".to_string(), "选择报告体裁预设（一键填充下方主题与章节）" }
+                    div { class: "grid grid-cols-2 gap-1.5", "data-testid": "report-presets-grid",
+                      for preset in REPORT_PRESETS {
+                        {
+                          let is_active = cur_focus == preset.focus;
+                          let preset_ref = preset;
+                          rsx! {
+                            button {
+                              key: "{preset.id}",
+                              r#type: "button",
+                              class: if is_active {
+                                "rounded-lg border border-primary bg-primary/8 p-2 text-left space-y-0.5 cursor-pointer"
+                              } else {
+                                "rounded-lg border border-border bg-background hover:bg-accent/50 p-2 text-left space-y-0.5 cursor-pointer"
+                              },
+                              "data-testid": "report-preset-{preset.id}",
+                              onclick: move |_| {
+                                let mut drafts = param_drafts();
+                                apply_report_preset(&mut drafts, preset_ref);
+                                param_drafts.set(drafts);
+                              },
+                              div { class: "flex items-center justify-between gap-1",
+                                span { class: "text-xs font-medium text-foreground", "{preset.label}" }
+                                span { class: "text-[10px] text-muted-foreground", "{preset.sections} 章" }
+                              }
+                              p { class: "text-[10px] text-muted-foreground line-clamp-2", "{preset.description}" }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+
+                div { class: "space-y-2.5 pt-1",
+                  for field in spec.fields {
+                    {
+                      let fkey = field.key;
+                      let cur_val = param_drafts()
+                        .get(kind)
+                        .and_then(|m| m.get(fkey))
+                        .cloned()
+                        .unwrap_or_else(|| field.default_str.to_string());
+                      match field.kind {
+                        ParamFieldKind::Checkbox => {
+                          let checked = cur_val == "true";
+                          rsx! {
+                            label { key: "{kind}-{fkey}", class: "flex items-center gap-2 text-xs cursor-pointer",
+                              Checkbox {
+                                checked,
+                                on_checked_change: move |next: bool| {
+                                  let mut drafts = param_drafts();
+                                  drafts
+                                    .entry(kind.to_string())
+                                    .or_default()
+                                    .insert(fkey.to_string(), if next { "true" } else { "false" }.to_string());
+                                  param_drafts.set(drafts);
+                                },
+                              }
+                              span { "{field.label}" }
+                            }
+                          }
+                        }
+                        ParamFieldKind::Number { min, max } => rsx! {
+                          div { key: "{kind}-{fkey}", class: "space-y-1",
+                            Label { class: "text-xs".to_string(), "{field.label}" }
+                            Input {
+                              r#type: "number",
+                              min: "{min}",
+                              max: "{max}",
+                              value: cur_val,
+                              class: "h-8 text-xs".to_string(),
+                              "data-testid": "generator-{kind}-field-{fkey}",
+                              on_value_change: move |v: String| {
+                                let mut drafts = param_drafts();
+                                drafts
+                                  .entry(kind.to_string())
+                                  .or_default()
+                                  .insert(fkey.to_string(), v);
+                                param_drafts.set(drafts);
+                              },
+                            }
+                          }
+                        },
+                        ParamFieldKind::Text => rsx! {
+                          div { key: "{kind}-{fkey}", class: "space-y-1",
+                            Label { class: "text-xs".to_string(), "{field.label}" }
+                            Input {
+                              value: cur_val,
+                              class: "h-8 text-xs".to_string(),
+                              "data-testid": "generator-{kind}-field-{fkey}",
+                              on_value_change: move |v: String| {
+                                let mut drafts = param_drafts();
+                                drafts
+                                  .entry(kind.to_string())
+                                  .or_default()
+                                  .insert(fkey.to_string(), v);
+                                param_drafts.set(drafts);
+                              },
+                            }
+                          }
+                        },
+                      }
+                    }
+                  }
+                }
+
+                div { class: "flex justify-end gap-2 pt-2",
+                  DialogClose { "保存关闭" }
+                  Button {
+                    variant: ButtonVariant::Primary,
+                    size: ButtonSize::Sm,
+                    disabled: is_busy || selected_notebook_id().is_empty(),
+                    "data-testid": "generator-dialog-launch-btn",
+                    onclick: move |_| launch(spec, true),
+                    if is_busy { "启动中…" } else { "立即生成" }
+                  }
+                }
+              }
             }
           }
         }

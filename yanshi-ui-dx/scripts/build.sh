@@ -161,7 +161,8 @@ fi
 DX_BASE_PATH="${DX_BASE_PATH:-ui}"
 TARGET_DIR="$(cd "${APP_DIR}" && cargo metadata --no-deps --format-version 1 | python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')"
 DX_PUBLIC="${TARGET_DIR}/dx/yanshi-ui-dx/release/web/public"
-rm -rf "${DX_PUBLIC}"
+BUILD_LOG="$(mktemp)"
+trap 'rm -f "$BUILD_LOG"' EXIT
 
 log "Building Dioxus Web WASM bundle (--release --base-path ${DX_BASE_PATH})..."
 mkdir -p "${OUT_DIR}"
@@ -174,7 +175,14 @@ mkdir -p "${OUT_DIR}"
   else
     dx build --platform web --release --base-path "${DX_BASE_PATH}"
   fi
-)
+) 2>&1 | tee "$BUILD_LOG"
+
+# dx 0.7.12 adds a checkout hash beneath target/dx. Use this invocation's
+# reported directory so two checkouts sharing a Cargo target cannot mix assets.
+reported="$(sed -n 's/.*Client build completed successfully.*path="\([^"]*\)".*/\1/p' "$BUILD_LOG" | tail -1)"
+if [[ "$reported" == */yanshi-ui-dx/release/web/public ]]; then
+  DX_PUBLIC="$reported"
+fi
 
 # Copy Dioxus web bundle output into a stable `yanshi-ui-dx/dist/public` path.
 if [[ ! -d "${DX_PUBLIC}" ]]; then

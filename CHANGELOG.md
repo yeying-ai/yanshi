@@ -175,6 +175,11 @@ _New entries go here. Will roll into the next tag (likely
 
 ### Fixed
 
+- Packaged macOS builds now serve the bundled UI from the authenticated loopback
+  engine, including WASM and deep links when no checkout exists. Restore the
+  draggable workflow canvas, minimap, Jinja editor, collapsible panels and
+  notebook generator shortcuts from the November desktop build.
+
 - **Eliminate `yanshi-tracing` async drain timing flake in `simple_tracing` example and collector tests.**
   Replaced the hardcoded `200ms` post-completion sleep in
   `yanshi-tracing/examples/simple_tracing.rs` (and fixed sleeps in
